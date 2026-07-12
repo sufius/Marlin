@@ -132,12 +132,8 @@ extern "C" {
 
 // Timer Definitions (optional)
 // Use TIM6/TIM7 when possible as servo and tone don't need GPIO output pin
-#ifndef TIMER_TONE
-  #define TIMER_TONE            TIM6  // TIMER_TONE must be defined in this file
-#endif
-#ifndef TIMER_SERVO
-  #define TIMER_SERVO           TIM7  // TIMER_SERVO must be defined in this file
-#endif
+#define TIMER_TONE              TIM3
+#define TIMER_SERVO             TIM2
 
 // UART Definitions
 // Define here Serial instance number to map on Serial generic name
@@ -145,15 +141,9 @@ extern "C" {
 
 // Extra HAL modules
 #if defined(STM32F103xE) || defined(STM32F103xG)
-#ifndef HAL_DAC_MODULE_ENABLED
-  #define HAL_DAC_MODULE_ENABLED
-#endif
-#ifndef HAL_SD_MODULE_ENABLED
-  #define HAL_SD_MODULE_ENABLED
-#endif
-#ifndef HAL_SRAM_MODULE_ENABLED
-  #define HAL_SRAM_MODULE_ENABLED
-#endif
+#define HAL_DAC_MODULE_ENABLED
+#define HAL_SD_MODULE_ENABLED
+#define HAL_SRAM_MODULE_ENABLED
 #endif
 
 // Default pin used for 'Serial' instance (ex: ST-Link)
@@ -164,7 +154,6 @@ extern "C" {
 #ifdef __cplusplus
 } // extern "C"
 #endif
-
 /*----------------------------------------------------------------------------
  *        Arduino objects - C++ only
  *----------------------------------------------------------------------------*/

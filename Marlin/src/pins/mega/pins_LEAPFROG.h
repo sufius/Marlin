@@ -23,11 +23,11 @@
 
 /**
  * Leapfrog Driver board pin assignments
- * ATmega2560, ATmega1280
  */
 
-#define ALLOW_MEGA1280
-#include "env_validate.h"
+#if !defined(__AVR_ATmega1280__) && !defined(__AVR_ATmega2560__)
+  #error "Oops! Select 'Mega 1280' or 'Mega 2560' in 'Tools > Board.'"
+#endif
 
 #define BOARD_INFO_NAME "Leapfrog"
 
@@ -79,12 +79,12 @@
 #define HEATER_2_PIN                          11  // 13
 #define HEATER_BED_PIN                        10  // 14/15
 
-#define FAN0_PIN                               7
+#define FAN_PIN                                7
 
 //
 // Misc. Functions
 //
-#define SD_SS_PIN                             11
+#define SDSS                                  11
 #define LED_PIN                               13
 #define SOL1_PIN                              16
 #define SOL2_PIN                              17

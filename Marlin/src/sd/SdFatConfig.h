@@ -22,8 +22,7 @@
 #pragma once
 
 /**
- * sd/SdFatConfig.h
- *
+ * SdFatConfig.h
  * Arduino SdFat Library
  * Copyright (c) 2009 by William Greiman
  *
@@ -39,7 +38,7 @@
  *
  * Each card requires about 550 bytes of SRAM so use of a Mega is recommended.
  */
-#define USE_MULTIPLE_CARDS 0 // TODO? HAS_MULTI_VOLUME
+#define USE_MULTIPLE_CARDS 0
 
 /**
  * Call flush for endl if ENDL_CALLS_FLUSH is nonzero
@@ -88,8 +87,8 @@
  */
 #define MEGA_SOFT_SPI 0
 
-// Set SDFAT_USE_SOFTWARE_SPI nonzero to ALWAYS use Software SPI.
-#define SDFAT_USE_SOFTWARE_SPI 0
+// Set USE_SOFTWARE_SPI nonzero to ALWAYS use Software SPI.
+#define USE_SOFTWARE_SPI 0
 
 /**
  * The __cxa_pure_virtual function is an error handler that is invoked when
@@ -103,10 +102,5 @@
 
 #define FILENAME_LENGTH 13 // Number of UTF-16 characters per entry
 
-// UTF-8 may use up to 3 bytes to represent single UTF-16 code point.
-// We discard 3-byte characters allowing only 2-bytes
-// or 1-byte if UTF_FILENAME_SUPPORT disabled.
-#define LONG_FILENAME_CHARSIZE TERN(UTF_FILENAME_SUPPORT, 2, 1)
-
 // Total bytes needed to store a single long filename
-#define LONG_FILENAME_LENGTH (FILENAME_LENGTH * LONG_FILENAME_CHARSIZE * VFAT_ENTRIES_LIMIT + 1)
+#define LONG_FILENAME_LENGTH (FILENAME_LENGTH * MAX_VFAT_ENTRIES + 1)

@@ -30,27 +30,12 @@
 
 #include "../inc/MarlinConfig.h"
 
-#if ENABLED(CANCEL_OBJECTS)
-  #include "cancel_object.h"
-#endif
-
-#if ENABLED(GCODE_REPEAT_MARKERS)
-  #include "repeat.h"
-#endif
-
 #if ENABLED(MIXING_EXTRUDER)
-  #include "mixing.h"
+  #include "../feature/mixing.h"
 #endif
 
 #if !defined(POWER_LOSS_STATE) && PIN_EXISTS(POWER_LOSS)
   #define POWER_LOSS_STATE HIGH
-#endif
-
-#if DISABLED(BACKUP_POWER_SUPPLY)
-  #undef POWER_LOSS_ZRAISE    // No Z raise at outage without backup power
-#endif
-#ifndef POWER_LOSS_ZRAISE
-  #define POWER_LOSS_ZRAISE 2 // Default Z-raise on outage or resume
 #endif
 
 //#define DEBUG_POWER_LOSS_RECOVERY
@@ -62,50 +47,40 @@ typedef struct {
 
   // Machine state
   xyze_pos_t current_position;
-  uint16_t feedrate;
-  int16_t feedrate_percentage;
-  uint16_t flow_percentage[EXTRUDERS];
-
   float zraise;
-
-  // Canceled objects
-  #if ENABLED(CANCEL_OBJECTS)
-    cancel_state_t cancel_state;
-  #endif
-
-  // Repeat information
-  #if ENABLED(GCODE_REPEAT_MARKERS)
-    Repeat stored_repeat;
-  #endif
 
   #if HAS_HOME_OFFSET
     xyz_pos_t home_offset;
   #endif
-  #if HAS_WORKSPACE_OFFSET
-    xyz_pos_t workspace_offset;
+  #if HAS_POSITION_SHIFT
+    xyz_pos_t position_shift;
   #endif
-  #if HAS_MULTI_EXTRUDER
+
+  uint16_t feedrate;
+
+  #if EXTRUDERS > 1
     uint8_t active_extruder;
   #endif
 
-  #if HAS_VOLUMETRIC_EXTRUSION
+  #if DISABLED(NO_VOLUMETRICS)
+    bool volumetric_enabled;
     float filament_size[EXTRUDERS];
   #endif
 
   #if HAS_HOTEND
-    celsius_t target_temperature[HOTENDS];
+    int16_t target_temperature[HOTENDS];
   #endif
+
   #if HAS_HEATED_BED
-    celsius_t target_temperature_bed;
+    int16_t target_temperature_bed;
   #endif
-  #if HAS_HEATED_CHAMBER
-    celsius_t target_temperature_chamber;
-  #endif
+
   #if HAS_FAN
     uint8_t fan_speed[FAN_COUNT];
   #endif
 
   #if HAS_LEVELING
+    bool leveling;
     float fade;
   #endif
 
@@ -122,28 +97,15 @@ typedef struct {
     #endif
   #endif
 
+  // Relative axis modes
+  uint8_t axis_relative;
+
   // SD Filename and position
   char sd_filename[MAXPATHNAMELENGTH];
   volatile uint32_t sdpos;
 
   // Job elapsed time
   millis_t print_job_elapsed;
-
-  // Relative axis modes
-  relative_t axis_relative;
-
-  // Misc. Marlin flags
-  struct {
-    bool raised:1;                // Raised before saved
-    bool dryrun:1;                // M111 S8
-    bool allow_cold_extrusion:1;  // M302 P1
-    #if HAS_LEVELING
-      bool leveling:1;            // M420 S
-    #endif
-    #if HAS_VOLUMETRIC_EXTRUSION
-      bool volumetric_enabled:1;  // M200 S D
-    #endif
-  } flag;
 
   uint8_t valid_foot;
 
@@ -155,29 +117,28 @@ class PrintJobRecovery {
   public:
     static const char filename[5];
 
-    static MediaFile file;
+    static SdFile file;
     static job_recovery_info_t info;
 
     static uint8_t queue_index_r;     //!< Queue index of the active command
     static uint32_t cmd_sdpos,        //!< SD position of the next command
                     sdpos[BUFSIZE];   //!< SD positions of queued commands
 
-    #if HAS_PLR_UI_FLAG
-      static bool ui_flag_resume;     //!< Flag the UI to show a dialog to Resume (M1000) or Cancel (M1000C)
+    #if ENABLED(DWIN_CREALITY_LCD)
+      static bool dwin_flag;
     #endif
 
     static void init();
     static void prepare();
 
-    static void setup() {
-      #if PIN_EXISTS(OUTAGECON)
-        OUT_WRITE(OUTAGECON_PIN, HIGH);
-      #endif
+    static inline void setup() {
       #if PIN_EXISTS(POWER_LOSS)
-        #if ENABLED(POWER_LOSS_PULLUP)
-          SET_INPUT_PULLUP(POWER_LOSS_PIN);
-        #elif ENABLED(POWER_LOSS_PULLDOWN)
-          SET_INPUT_PULLDOWN(POWER_LOSS_PIN);
+        #if ENABLED(POWER_LOSS_PULL)
+          #if POWER_LOSS_STATE == LOW
+            SET_INPUT_PULLUP(POWER_LOSS_PIN);
+          #else
+            SET_INPUT_PULLDOWN(POWER_LOSS_PIN);
+          #endif
         #else
           SET_INPUT(POWER_LOSS_PIN);
         #endif
@@ -185,69 +146,51 @@ class PrintJobRecovery {
     }
 
     // Track each command's file offsets
-    static uint32_t command_sdpos() { return sdpos[queue_index_r]; }
-    static void commit_sdpos(const uint8_t index_w) { sdpos[index_w] = cmd_sdpos; }
+    static inline uint32_t command_sdpos() { return sdpos[queue_index_r]; }
+    static inline void commit_sdpos(const uint8_t index_w) { sdpos[index_w] = cmd_sdpos; }
 
     static bool enabled;
     static void enable(const bool onoff);
     static void changed();
 
-    #if HAS_PLR_BED_THRESHOLD
-      static celsius_t bed_temp_threshold;
-    #endif
+    static inline bool exists() { return card.jobRecoverFileExists(); }
+    static inline void open(const bool read) { card.openJobRecoveryFile(read); }
+    static inline void close() { file.close(); }
 
-    static bool exists() { return card.jobRecoverFileExists(); }
-    static void open(const bool read) { card.openJobRecoveryFile(read); }
-    static void close() { file.close(); }
-
-    static bool check();
-
-    #if ENABLED(PLR_HEAT_BED_ON_REBOOT)
-      static void set_bed_temp(const bool turn_on);
-    #endif
-
+    static void check();
     static void resume();
     static void purge();
 
-    static void cancel();
+    static inline void cancel() { purge(); card.autostart_index = 0; }
 
     static void load();
-    static void save(const bool force=ENABLED(SAVE_EACH_CMD_MODE), const float zraise=POWER_LOSS_ZRAISE, const bool raised=false);
+    static void save(const bool force=ENABLED(SAVE_EACH_CMD_MODE), const float zraise=0);
 
     #if PIN_EXISTS(POWER_LOSS)
-      static void outage() {
-        static constexpr uint8_t OUTAGE_THRESHOLD = 3;
-        static uint8_t outage_counter = 0;
-        if (enabled && READ(POWER_LOSS_PIN) == POWER_LOSS_STATE) {
-          outage_counter++;
-          if (outage_counter >= OUTAGE_THRESHOLD) _outage();
-        }
-        else
-          outage_counter = 0;
+      static inline void outage() {
+        if (enabled && READ(POWER_LOSS_PIN) == POWER_LOSS_STATE)
+          _outage();
       }
     #endif
 
-    // The referenced file exists
-    static bool interrupted_file_exists() { return card.fileExists(info.sd_filename); }
-
-    static bool valid() { return info.valid() && interrupted_file_exists(); }
+    static inline bool valid() { return info.valid(); }
 
     #if ENABLED(DEBUG_POWER_LOSS_RECOVERY)
-      static void debug(FSTR_P const prefix);
+      static void debug(PGM_P const prefix);
     #else
-      static void debug(FSTR_P const) {}
+      static inline void debug(PGM_P const) {}
     #endif
 
   private:
     static void write();
 
     #if ENABLED(BACKUP_POWER_SUPPLY)
-      static void retract_and_lift(const float zraise);
+      static void retract_and_lift(const float &zraise);
     #endif
 
-    #if PIN_EXISTS(POWER_LOSS) || ENABLED(DEBUG_POWER_LOSS_RECOVERY)
+    #if PIN_EXISTS(POWER_LOSS)
       friend class GcodeSuite;
-      static void _outage(TERN_(DEBUG_POWER_LOSS_RECOVERY, const bool simulated=false));
+      static void _outage();
     #endif
 };
 

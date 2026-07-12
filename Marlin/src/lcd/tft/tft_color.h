@@ -21,8 +21,6 @@
  */
 #pragma once
 
-#include "../../inc/MarlinConfigPre.h"
-
 #define RED(color)            ((color >> 8) & 0xF8)
 #define GREEN(color)          ((color >> 3) & 0xFC)
 #define BLUE(color)           ((color << 3) & 0xF8)
@@ -30,8 +28,7 @@
 #define COLOR(color)          RGB(((color >> 16) & 0xFF), ((color >> 8) & 0xFF), (color & 0xFF))
 #define HALF(color)           RGB(RED(color) >> 1, GREEN(color) >> 1, BLUE(color) >> 1)
 
-// RGB565 color picker: https://rgbcolorpicker.com/565
-// Hex code to color name: https://www.color-name.com/
+// see https://ee-programming-notepad.blogspot.com/2016/10/16-bit-color-generator-picker.html
 
 #define COLOR_BLACK           0x0000  // #000000
 #define COLOR_WHITE           0xFFFF  // #FFFFFF
@@ -39,20 +36,19 @@
 #define COLOR_GREY            0x7BEF  // #808080
 #define COLOR_DARKGREY        0x4208  // #404040
 #define COLOR_DARKGREY2       0x39E7  // #303030
-#define COLOR_DARK            0x0003  // #000019
+#define COLOR_DARK            0x0003  // Some dark color
 
 #define COLOR_RED             0xF800  // #FF0000
 #define COLOR_SCARLET         0xF904  // #FF2020
 #define COLOR_LIME            0x7E00  // #00FF00
-#define COLOR_MIDNIGHT_BLUE   0x20AC  // #1E156E
 #define COLOR_BLUE            0x001F  // #0000FF
-#define COLOR_OCEAN_BOAT_BLUE 0x03B7  // #0075BD
-#define COLOR_LIGHT_BLUE      0x061F  // #00C3FF
 #define COLOR_YELLOW          0xFFE0  // #FFFF00
 #define COLOR_MAGENTA         0xF81F  // #FF00FF
+#define COLOR_FUCHSIA         0xF81F  // #FF00FF
 #define COLOR_CYAN            0x07FF  // #00FFFF
+#define COLOR_AQUA            0x07FF  // #00FFFF
 #define COLOR_DODGER_BLUE     0x041F  // #0080FF
-#define COLOR_VIVID_VIOLET    0x7933  // #772399
+#define COLOR_VIVID_VIOLET    0x7933 // #772399
 
 #define COLOR_DARK_PURPLE     0x9930  // #992380
 
@@ -67,3 +63,50 @@
 #define COLOR_VIVID_GREEN     0x7FE0  // #7FFF00
 #define COLOR_DARK_ORANGE     0xFC40  // #FF8C00
 #define COLOR_CORAL_RED       0xF9E7  // #FF3F3F
+
+#define COLOR_DARK_PURPLE     0x9930  // #992380
+
+
+#define COLOR_BACKGROUND        0x20AC  // #1E156E
+#define COLOR_SELECTION_BG      0x9930  // #992380
+#define COLOR_WEBSITE_URL       0x03B7
+
+#define COLOR_INACTIVE          COLOR_GREY
+#define COLOR_COLD              COLOR_AQUA
+#define COLOR_HOTEND            COLOR_SCARLET
+#define COLOR_HEATED_BED        COLOR_DARK_ORANGE
+#define COLOR_CHAMBER           COLOR_DARK_ORANGE
+#define COLOR_FAN               COLOR_AQUA
+
+#define COLOR_AXIS_HOMED        COLOR_WHITE
+#define COLOR_AXIS_NOT_HOMED    COLOR_YELLOW
+
+#define COLOR_RATE_100          COLOR_VIVID_GREEN
+#define COLOR_RATE_ALTERED      COLOR_YELLOW
+
+#define COLOR_PRINT_TIME        COLOR_AQUA
+
+#define COLOR_PROGRESS_FRAME    COLOR_WHITE
+#define COLOR_PROGRESS_BAR      COLOR_BLUE
+#define COLOR_PROGRESS_BG       COLOR_BLACK
+
+#define COLOR_STATUS_MESSAGE    COLOR_YELLOW
+
+#define COLOR_CONTROL_ENABLED   COLOR_WHITE
+#define COLOR_CONTROL_DISABLED  COLOR_GREY
+#define COLOR_CONTROL_CANCEL    COLOR_SCARLET
+#define COLOR_CONTROL_CONFIRM   COLOR_VIVID_GREEN
+#define COLOR_BUSY              COLOR_SILVER
+
+#define COLOR_MENU_TEXT         COLOR_YELLOW
+#define COLOR_MENU_VALUE        COLOR_WHITE
+
+#define COLOR_SLIDER            COLOR_WHITE
+#define COLOR_SLIDER_INACTIVE   COLOR_GREY
+
+#define COLOR_UBL               COLOR_WHITE
+
+#define COLOR_TOUCH_CALIBRATION COLOR_WHITE
+
+#define COLOR_KILL_SCREEN_BG    COLOR_MAROON
+#define COLOR_KILL_SCREEN_TEXT  COLOR_WHITE

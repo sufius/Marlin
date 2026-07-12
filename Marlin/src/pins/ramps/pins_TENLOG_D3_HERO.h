@@ -22,15 +22,13 @@
 #pragma once
 
 /**
- * Tenlog D3 Hero pin assignments
- * ATmega2560
+ * Tenlog pin assignments
  */
 
-#define REQUIRE_MEGA2560
-#include "env_validate.h"
-
-#if HOTENDS > 2 || E_STEPPERS > 2
-  #error "Tenlog supports up to 2 hotends / E steppers."
+#ifndef __AVR_ATmega2560__
+  #error "Oops! Select 'Arduino/Genuino Mega or Mega 2560' in 'Tools > Board.'"
+#elif HOTENDS > 2 || E_STEPPERS > 2
+  #error "Tenlog supports up to 2 hotends / E-steppers. Comment out this line to continue."
 #endif
 
 #define BOARD_INFO_NAME      "Tenlog D3 Hero"
@@ -124,11 +122,11 @@
 #define TEMP_1_PIN                            15  // Analog Input
 #define TEMP_BED_PIN                          14  // Analog Input
 
-// SPI for MAX Thermocouple
-#if !HAS_MEDIA
-  #define TEMP_0_CS_PIN                       -1  // Don't use 53 if using Display/SD card
+// SPI for Max6675 or Max31855 Thermocouple
+#if DISABLED(SDSUPPORT)
+  #define MAX6675_SS_PIN                      -1  // Don't use 53 if using Display/SD card
 #else
-  #define TEMP_0_CS_PIN                       -1  // Don't use 49 (SD_DETECT_PIN)
+  #define MAX6675_SS_PIN                      -1  // Don't use 49 (SD_DETECT_PIN)
 #endif
 
 //
@@ -138,8 +136,8 @@
 #define HEATER_1_PIN                          11
 #define HEATER_BED_PIN                         8
 
-#define FAN0_PIN                               9
-#define FAN1_PIN                               5  // Normally this would be a servo pin
+#define FAN_PIN                                9
+#define FAN1_PIN                               5  // Normall this would be a servo pin
 
 // XXX Runout support unknown?
 //#define NUM_RUNOUT_SENSORS                   0
@@ -149,9 +147,8 @@
 //
 // Misc. Functions
 //
-//#define PS_ON_PIN                           40  // The M80/M81 PSU pin for boards v2.1-2.3
 //#define CASE_LIGHT_PIN                       5
-#define SD_SS_PIN                             53
+#define SDSS                                  53
 //#ifndef LED_PIN
   //#define LED_PIN                           13
 //#endif
@@ -166,10 +163,10 @@
 // LCD / Controller
 //
 
-//#if IS_RRD_SC
+//#if ENABLED(REPRAP_DISCOUNT_SMART_CONTROLLER)
 
 #define LCD_PINS_RS                           -1
-#define LCD_PINS_EN                           -1
+#define LCD_PINS_ENABLE                       -1
 #define LCD_PINS_D4                           -1
 #define LCD_PINS_D5                           -1
 #define LCD_PINS_D6                           -1
@@ -185,4 +182,4 @@
 #define BEEPER_PIN                            -1
 //#endif
 
-//#endif // IS_RRD_SC
+//#endif // REPRAP_DISCOUNT_SMART_CONTROLLER

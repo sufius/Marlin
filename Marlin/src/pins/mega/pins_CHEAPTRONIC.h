@@ -23,10 +23,11 @@
 
 /**
  * Cheaptronic v1.0 pin assignments
- * ATmega2560
  */
 
-#include "env_validate.h"
+#ifndef __AVR_ATmega2560__
+  #error "Oops! Select 'Arduino/Genuino Mega or Mega 2560' in 'Tools > Board.'"
+#endif
 
 #define BOARD_INFO_NAME "Cheaptronic v1.0"
 //

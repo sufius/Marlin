@@ -22,38 +22,43 @@
 
 #include "../inc/MarlinConfigPre.h"
 
-#if HAS_TOOLCHANGE
-
 #include "tool_change.h"
 
+#include "probe.h"
 #include "motion.h"
 #include "planner.h"
 #include "temperature.h"
 
 #include "../MarlinCore.h"
-#include "../gcode/gcode.h"
 
 //#define DEBUG_TOOL_CHANGE
-//#define DEBUG_TOOLCHANGE_FILAMENT_SWAP
 
-#if HAS_MULTI_EXTRUDER
-  toolchange_settings_t toolchange_settings;  // Initialized by settings.load
+#define DEBUG_OUT ENABLED(DEBUG_TOOL_CHANGE)
+#include "../core/debug_out.h"
+
+#if EXTRUDERS > 1
+  toolchange_settings_t toolchange_settings;  // Initialized by settings.load()
 #endif
 
 #if ENABLED(TOOLCHANGE_MIGRATION_FEATURE)
   migration_settings_t migration = migration_defaults;
+  bool enable_first_prime;
 #endif
 
 #if ENABLED(TOOLCHANGE_FS_INIT_BEFORE_SWAP)
-  Flags<EXTRUDERS> toolchange_extruder_ready;
+  bool toolchange_extruder_ready[EXTRUDERS];
 #endif
 
-#if ENABLED(TOOL_SENSOR)
-  #include "../lcd/marlinui.h"
+#if ENABLED(SINGLENOZZLE_STANDBY_TEMP)
+  uint16_t singlenozzle_temp[EXTRUDERS];
 #endif
 
-#if ENABLED(DUAL_X_CARRIAGE)
-  #include "stepper.h"
+#if BOTH(HAS_FAN, SINGLENOZZLE_STANDBY_FAN)
+  uint8_t singlenozzle_fan_speed[EXTRUDERS];
+#endif
+
+#if ENABLED(MAGNETIC_PARKING_EXTRUDER) || defined(EVENT_GCODE_AFTER_TOOLCHANGE) || (ENABLED(PARKING_EXTRUDER) && PARKING_EXTRUDER_SOLENOIDS_DELAY > 0)
+  #include "../gcode/gcode.h"
 #endif
 
 #if ANY(SWITCHING_EXTRUDER, SWITCHING_NOZZLE, SWITCHING_TOOLHEAD)
@@ -62,6 +67,10 @@
 
 #if ENABLED(EXT_SOLENOID) && DISABLED(PARKING_EXTRUDER)
   #include "../feature/solenoid.h"
+#endif
+
+#if ENABLED(MK2_MULTIPLEXER)
+  #include "../feature/snmm.h"
 #endif
 
 #if ENABLED(MIXING_EXTRUDER)
@@ -76,27 +85,20 @@
   #include "../feature/fanmux.h"
 #endif
 
-#if HAS_PRUSA_MMU3
-  #include "../feature/mmu3/mmu3.h"
-#elif HAS_PRUSA_MMU2
-  #include "../feature/mmu/mmu2.h"
-#elif HAS_PRUSA_MMU1
-  #include "../feature/mmu/mmu.h"
+#if ENABLED(PRUSA_MMU2)
+  #include "../feature/mmu2/mmu2.h"
 #endif
 
-#if HAS_MARLINUI_MENU
-  #include "../lcd/marlinui.h"
+#if HAS_LCD_MENU
+  #include "../lcd/ultralcd.h"
 #endif
 
 #if ENABLED(ADVANCED_PAUSE_FEATURE)
   #include "../feature/pause.h"
 #endif
 
-#if HAS_BED_PROBE
-  #include "probe.h"
-#endif
-
 #if ENABLED(TOOLCHANGE_FILAMENT_SWAP)
+  #include "../gcode/gcode.h"
   #if TOOLCHANGE_FS_WIPE_RETRACT <= 0
     #undef TOOLCHANGE_FS_WIPE_RETRACT
     #define TOOLCHANGE_FS_WIPE_RETRACT 0
@@ -113,9 +115,11 @@
 
   void move_extruder_servo(const uint8_t e) {
     planner.synchronize();
-    constexpr bool evenExtruders = !(EXTRUDERS & 1);
-    if (evenExtruders || e < EXTRUDERS - 1) {
-      servo[_SERVO_NR(e)].move(servo_angles[_SERVO_NR(e)][e & 1]);
+    #if EXTRUDERS & 1
+      if (e < EXTRUDERS - 1)
+    #endif
+    {
+      MOVE_SERVO(_SERVO_NR(e), servo_angles[_SERVO_NR(e)][e]);
       safe_delay(500);
     }
   }
@@ -128,9 +132,10 @@
 
     inline void _move_nozzle_servo(const uint8_t e, const uint8_t angle_index) {
       constexpr int8_t  sns_index[2] = { SWITCHING_NOZZLE_SERVO_NR, SWITCHING_NOZZLE_E1_SERVO_NR };
+      constexpr int16_t sns_angles[2] = SWITCHING_NOZZLE_SERVO_ANGLES;
       planner.synchronize();
-      servo[sns_index[e]].move(servo_angles[sns_index[e]][angle_index]);
-      safe_delay(SWITCHING_NOZZLE_SERVO_DWELL);
+      MOVE_SERVO(sns_index[e], sns_angles[angle_index]);
+      safe_delay(500);
     }
 
     void lower_nozzle(const uint8_t e) { _move_nozzle_servo(e, 0); }
@@ -140,23 +145,19 @@
 
     void move_nozzle_servo(const uint8_t angle_index) {
       planner.synchronize();
-      servo[SWITCHING_NOZZLE_SERVO_NR].move(servo_angles[SWITCHING_NOZZLE_SERVO_NR][angle_index]);
-      safe_delay(SWITCHING_NOZZLE_SERVO_DWELL);
+      MOVE_SERVO(SWITCHING_NOZZLE_SERVO_NR, servo_angles[SWITCHING_NOZZLE_SERVO_NR][angle_index]);
+      safe_delay(500);
     }
 
   #endif
 
 #endif // SWITCHING_NOZZLE
 
-// Move to position routines
-void _line_to_current(const AxisEnum fr_axis, const float fscale=1) {
+inline void _line_to_current(const AxisEnum fr_axis, const float fscale=1) {
   line_to_current_position(planner.settings.max_feedrate_mm_s[fr_axis] * fscale);
 }
-void slow_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.2f); }
-void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.5f); }
-
-#define DEBUG_OUT ENABLED(DEBUG_TOOL_CHANGE)
-#include "../core/debug_out.h"
+inline void slow_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.5f); }
+inline void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis); }
 
 #if ENABLED(MAGNETIC_PARKING_EXTRUDER)
 
@@ -191,7 +192,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 
     current_position.x = mpe_settings.parking_xpos[new_tool] + offsetcompensation;
 
-    DEBUG_ECHOPGM("(1) Move extruder ", new_tool);
+    DEBUG_ECHOPAIR("(1) Move extruder ", int(new_tool));
     DEBUG_POS(" to new extruder ParkPos", current_position);
 
     planner.buffer_line(current_position, mpe_settings.fast_feedrate, new_tool);
@@ -201,7 +202,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 
     current_position.x = grabpos + offsetcompensation;
 
-    DEBUG_ECHOPGM("(2) Couple extruder ", new_tool);
+    DEBUG_ECHOPAIR("(2) Couple extruder ", int(new_tool));
     DEBUG_POS(" to new extruder GrabPos", current_position);
 
     planner.buffer_line(current_position, mpe_settings.slow_feedrate, new_tool);
@@ -214,7 +215,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 
     current_position.x = mpe_settings.parking_xpos[new_tool] + offsetcompensation;
 
-    DEBUG_ECHOPGM("(3) Move extruder ", new_tool);
+    DEBUG_ECHOPAIR("(3) Move extruder ", int(new_tool));
     DEBUG_POS(" back to new extruder ParkPos", current_position);
 
     planner.buffer_line(current_position, mpe_settings.slow_feedrate, new_tool);
@@ -224,7 +225,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 
     current_position.x = mpe_settings.parking_xpos[active_extruder] + (active_extruder == 0 ? MPE_TRAVEL_DISTANCE : -MPE_TRAVEL_DISTANCE) + offsetcompensation;
 
-    DEBUG_ECHOPGM("(4) Move extruder ", new_tool);
+    DEBUG_ECHOPAIR("(4) Move extruder ", int(new_tool));
     DEBUG_POS(" close to old extruder ParkPos", current_position);
 
     planner.buffer_line(current_position, mpe_settings.fast_feedrate, new_tool);
@@ -234,7 +235,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 
     current_position.x = mpe_settings.parking_xpos[active_extruder] + offsetcompensation;
 
-    DEBUG_ECHOPGM("(5) Park extruder ", new_tool);
+    DEBUG_ECHOPAIR("(5) Park extruder ", int(new_tool));
     DEBUG_POS(" at old extruder ParkPos", current_position);
 
     planner.buffer_line(current_position, mpe_settings.slow_feedrate, new_tool);
@@ -244,7 +245,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 
     current_position.x = oldx;
 
-    DEBUG_ECHOPGM("(6) Move extruder ", new_tool);
+    DEBUG_ECHOPAIR("(6) Move extruder ", int(new_tool));
     DEBUG_POS(" to starting position", current_position);
 
     planner.buffer_line(current_position, mpe_settings.fast_feedrate, new_tool);
@@ -256,10 +257,15 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 #elif ENABLED(PARKING_EXTRUDER)
 
   void pe_solenoid_init() {
-    for (uint8_t n = 0; n <= 1; ++n) pe_solenoid_set_pin_state(n, !PARKING_EXTRUDER_SOLENOIDS_PINS_ACTIVE);
+    LOOP_LE_N(n, 1)
+      #if ENABLED(PARKING_EXTRUDER_SOLENOIDS_INVERT)
+        pe_activate_solenoid(n);
+      #else
+        pe_deactivate_solenoid(n);
+      #endif
   }
 
-  void pe_solenoid_set_pin_state(const uint8_t extruder_num, const uint8_t state) {
+  void pe_set_solenoid(const uint8_t extruder_num, const uint8_t state) {
     switch (extruder_num) {
       case 1: OUT_WRITE(SOL1_PIN, state); break;
       default: OUT_WRITE(SOL0_PIN, state); break;
@@ -267,26 +273,6 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
     #if PARKING_EXTRUDER_SOLENOIDS_DELAY > 0
       gcode.dwell(PARKING_EXTRUDER_SOLENOIDS_DELAY);
     #endif
-  }
-
-  bool extruder_parked = true, do_solenoid_activation = true;
-
-  // Modifies tool_change() behavior based on homing side
-  bool parking_extruder_unpark_after_homing(const uint8_t final_tool, bool homed_towards_final_tool) {
-    do_solenoid_activation = false; // Tell parking_extruder_tool_change to skip solenoid activation
-
-    if (!extruder_parked) return false; // nothing to do
-
-    if (homed_towards_final_tool) {
-      pe_solenoid_magnet_off(1 - final_tool);
-      DEBUG_ECHOLNPGM("Disengage magnet", 1 - final_tool);
-      pe_solenoid_magnet_on(final_tool);
-      DEBUG_ECHOLNPGM("Engage magnet", final_tool);
-      parking_extruder_set_parked(false);
-      return false;
-    }
-
-    return true;
   }
 
   inline void parking_extruder_tool_change(const uint8_t new_tool, bool no_move) {
@@ -316,30 +302,27 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 
       DEBUG_POS("Start PE Tool-Change", current_position);
 
-      // Don't park the active_extruder unless unparked
-      if (!extruder_parked) {
-        current_position.x = parkingposx[active_extruder] + x_offset;
+      current_position.x = parkingposx[active_extruder] + x_offset;
 
-        DEBUG_ECHOLNPGM("(1) Park extruder ", active_extruder);
-        DEBUG_POS("Moving ParkPos", current_position);
+      DEBUG_ECHOLNPAIR("(1) Park extruder ", int(active_extruder));
+      DEBUG_POS("Moving ParkPos", current_position);
 
-        fast_line_to_current(X_AXIS);
+      fast_line_to_current(X_AXIS);
 
-        // STEP 2
+      // STEP 2
 
-        planner.synchronize();
-        DEBUG_ECHOLNPGM("(2) Disengage magnet");
-        pe_solenoid_magnet_off(active_extruder);
+      planner.synchronize();
+      DEBUG_ECHOLNPGM("(2) Disengage magnet");
+      pe_deactivate_solenoid(active_extruder);
 
-        // STEP 3
+      // STEP 3
 
-        current_position.x += active_extruder ? -10 : 10; // move 10mm away from parked extruder
+      current_position.x += active_extruder ? -10 : 10; // move 10mm away from parked extruder
 
-        DEBUG_ECHOLNPGM("(3) Move near new extruder");
-        DEBUG_POS("Move away from parked extruder", current_position);
+      DEBUG_ECHOLNPGM("(3) Move near new extruder");
+      DEBUG_POS("Move away from parked extruder", current_position);
 
-        fast_line_to_current(X_AXIS);
-      }
+      fast_line_to_current(X_AXIS);
 
       // STEP 4
 
@@ -347,8 +330,8 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
       DEBUG_ECHOLNPGM("(4) Engage magnetic field");
 
       // Just save power for inverted magnets
-      TERN_(PARKING_EXTRUDER_SOLENOIDS_INVERT, pe_solenoid_magnet_on(active_extruder));
-      pe_solenoid_magnet_on(new_tool);
+      TERN_(PARKING_EXTRUDER_SOLENOIDS_INVERT, pe_activate_solenoid(active_extruder));
+      pe_activate_solenoid(new_tool);
 
       // STEP 5
 
@@ -364,7 +347,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 
       // STEP 6
 
-      current_position.x = DIFF_TERN(HAS_HOTEND_OFFSET, midpos, hotend_offset[new_tool].x);
+      current_position.x = midpos - TERN0(HAS_HOTEND_OFFSET, hotend_offset[new_tool].x);
 
       DEBUG_SYNCHRONIZE();
       DEBUG_POS("(6) Move midway between hotends", current_position);
@@ -373,129 +356,25 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
       planner.synchronize(); // Always sync the final move
 
       DEBUG_POS("PE Tool-Change done.", current_position);
-      parking_extruder_set_parked(false);
     }
-    else if (do_solenoid_activation) {
-      // Deactivate current extruder solenoid
-      pe_solenoid_set_pin_state(active_extruder, !PARKING_EXTRUDER_SOLENOIDS_PINS_ACTIVE);
-      // Engage new extruder magnetic field
-      pe_solenoid_set_pin_state(new_tool, PARKING_EXTRUDER_SOLENOIDS_PINS_ACTIVE);
+    else { // nomove == true
+      // Only engage magnetic field for new extruder
+      pe_activate_solenoid(new_tool);
+      // Just save power for inverted magnets
+      TERN_(PARKING_EXTRUDER_SOLENOIDS_INVERT, pe_activate_solenoid(active_extruder));
     }
-
-    do_solenoid_activation = true; // Activate solenoid for subsequent tool_change()
   }
 
 #endif // PARKING_EXTRUDER
 
-#if ENABLED(TOOL_SENSOR)
-
-  bool tool_sensor_disabled; // = false
-
-  // Return a bitmask of tool sensor states
-  inline uint8_t poll_tool_sensor_pins() {
-    return (0
-      #if PIN_EXISTS(TOOL_SENSOR1)
-        | (READ(TOOL_SENSOR1_PIN) << 0)
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR2)
-        | (READ(TOOL_SENSOR2_PIN) << 1)
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR3)
-        | (READ(TOOL_SENSOR3_PIN) << 2)
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR4)
-        | (READ(TOOL_SENSOR4_PIN) << 3)
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR5)
-        | (READ(TOOL_SENSOR5_PIN) << 4)
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR6)
-        | (READ(TOOL_SENSOR6_PIN) << 5)
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR7)
-        | (READ(TOOL_SENSOR7_PIN) << 6)
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR8)
-        | (READ(TOOL_SENSOR8_PIN) << 7)
-      #endif
-    );
-  }
-
-  uint8_t check_tool_sensor_stats(const uint8_t tool_index, const bool kill_on_error/*=false*/, const bool disable/*=false*/) {
-    static uint8_t sensor_tries; // = 0
-    for (;;) {
-      if (poll_tool_sensor_pins() == _BV(tool_index)) {
-        sensor_tries = 0;
-        return tool_index;
-      }
-      else if (kill_on_error && (!tool_sensor_disabled || disable)) {
-        sensor_tries++;
-        if (sensor_tries > 10) marlin.kill(F("Tool Sensor error"));
-        safe_delay(5);
-      }
-      else {
-        sensor_tries++;
-        if (sensor_tries > 10) return -1;
-        safe_delay(5);
-      }
-    }
-  }
-
-#endif // TOOL_SENSOR
-
 #if ENABLED(SWITCHING_TOOLHEAD)
 
-  inline void switching_toolhead_lock(const bool locked) {
-    #ifdef SWITCHING_TOOLHEAD_SERVO_ANGLES
-      const uint16_t swt_angles[2] = SWITCHING_TOOLHEAD_SERVO_ANGLES;
-      servo[SWITCHING_TOOLHEAD_SERVO_NR].move(swt_angles[locked ? 0 : 1]);
-    #elif PIN_EXISTS(SWT_SOLENOID)
-      OUT_WRITE(SWT_SOLENOID_PIN, locked);
-      gcode.dwell(10);
-    #else
-      #error "No toolhead locking mechanism configured."
-    #endif
+  inline void swt_lock(const bool locked=true) {
+    const uint16_t swt_angles[2] = SWITCHING_TOOLHEAD_SERVO_ANGLES;
+    MOVE_SERVO(SWITCHING_TOOLHEAD_SERVO_NR, swt_angles[locked ? 0 : 1]);
   }
 
-  void swt_init() {
-    switching_toolhead_lock(true);
-
-    #if ENABLED(TOOL_SENSOR)
-      // Init tool sensors
-      #if PIN_EXISTS(TOOL_SENSOR1)
-        SET_INPUT_PULLUP(TOOL_SENSOR1_PIN);
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR2)
-        SET_INPUT_PULLUP(TOOL_SENSOR2_PIN);
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR3)
-        SET_INPUT_PULLUP(TOOL_SENSOR3_PIN);
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR4)
-        SET_INPUT_PULLUP(TOOL_SENSOR4_PIN);
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR5)
-        SET_INPUT_PULLUP(TOOL_SENSOR5_PIN);
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR6)
-        SET_INPUT_PULLUP(TOOL_SENSOR6_PIN);
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR7)
-        SET_INPUT_PULLUP(TOOL_SENSOR7_PIN);
-      #endif
-      #if PIN_EXISTS(TOOL_SENSOR8)
-        SET_INPUT_PULLUP(TOOL_SENSOR8_PIN);
-      #endif
-
-      if (check_tool_sensor_stats(0)) {
-        LCD_MESSAGE_F("TC error");
-        switching_toolhead_lock(false);
-        while (check_tool_sensor_stats(0)) { /* nada */ }
-        switching_toolhead_lock(true);
-      }
-      LCD_MESSAGE_F("TC Success");
-    #endif // TOOL_SENSOR
-  }
+  void swt_init() { swt_lock(); }
 
   inline void switching_toolhead_tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
     if (no_move) return;
@@ -503,8 +382,6 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
     constexpr float toolheadposx[] = SWITCHING_TOOLHEAD_X_POS;
     const float placexpos = toolheadposx[active_extruder],
                 grabxpos = toolheadposx[new_tool];
-
-    (void)check_tool_sensor_stats(active_extruder, true);
 
     /**
      * 1. Move to switch position of current toolhead
@@ -519,7 +396,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 
     current_position.x = placexpos;
 
-    DEBUG_ECHOLNPGM("(1) Place old tool ", active_extruder);
+    DEBUG_ECHOLNPAIR("(1) Place old tool ", int(active_extruder));
     DEBUG_POS("Move X SwitchPos", current_position);
 
     fast_line_to_current(X_AXIS);
@@ -529,14 +406,13 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
     DEBUG_SYNCHRONIZE();
     DEBUG_POS("Move Y SwitchPos + Security", current_position);
 
-    slow_line_to_current(Y_AXIS);
+    fast_line_to_current(Y_AXIS);
 
     // 2. Unlock tool and drop it in the dock
-    TERN_(TOOL_SENSOR, tool_sensor_disabled = true);
 
     planner.synchronize();
     DEBUG_ECHOLNPGM("(2) Unlock and Place Toolhead");
-    switching_toolhead_lock(false);
+    swt_lock(false);
     safe_delay(500);
 
     current_position.y = SWITCHING_TOOLHEAD_Y_POS;
@@ -549,9 +425,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 
     current_position.y -= SWITCHING_TOOLHEAD_Y_CLEAR;
     DEBUG_POS("Move back Y clear", current_position);
-    slow_line_to_current(Y_AXIS); // move away from docked toolhead
-
-    (void)check_tool_sensor_stats(active_extruder);
+    fast_line_to_current(Y_AXIS); // move away from docked toolhead
 
     // 3. Move to the new toolhead
 
@@ -568,7 +442,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
     DEBUG_SYNCHRONIZE();
     DEBUG_POS("Move Y SwitchPos + Security", current_position);
 
-    slow_line_to_current(Y_AXIS);
+    fast_line_to_current(Y_AXIS);
 
     // 4. Grab and lock the new toolhead
 
@@ -583,18 +457,13 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
     // Wait for move to finish, pause 0.2s, move servo, pause 0.5s
     planner.synchronize();
     safe_delay(200);
-
-    (void)check_tool_sensor_stats(new_tool, true, true);
-
-    switching_toolhead_lock(true);
+    swt_lock();
     safe_delay(500);
 
     current_position.y -= SWITCHING_TOOLHEAD_Y_CLEAR;
     DEBUG_POS("Move back Y clear", current_position);
-    slow_line_to_current(Y_AXIS); // Move away from docked toolhead
+    fast_line_to_current(Y_AXIS); // Move away from docked toolhead
     planner.synchronize();        // Always sync the final move
-
-    (void)check_tool_sensor_stats(new_tool, true, true);
 
     DEBUG_POS("ST Tool-Change done.", current_position);
   }
@@ -625,7 +494,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 
     current_position.y = SWITCHING_TOOLHEAD_Y_POS + SWITCHING_TOOLHEAD_Y_CLEAR;
 
-    SERIAL_ECHOLNPGM("(1) Place old tool ", active_extruder);
+    SERIAL_ECHOLNPAIR("(1) Place old tool ", int(active_extruder));
     DEBUG_POS("Move Y SwitchPos + Security", current_position);
 
     fast_line_to_current(Y_AXIS);
@@ -757,7 +626,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
     // 2. Move to position near active extruder parking
 
     DEBUG_SYNCHRONIZE();
-    DEBUG_ECHOLNPGM("(2) Move near active extruder parking", active_extruder);
+    DEBUG_ECHOLNPAIR("(2) Move near active extruder parking", active_extruder);
     DEBUG_POS("Moving ParkPos", current_position);
 
     current_position.set(hoffs.x + placexpos,
@@ -767,7 +636,7 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
     // 3. Move gently to park position of active extruder
 
     DEBUG_SYNCHRONIZE();
-    SERIAL_ECHOLNPGM("(3) Move gently to park position of active extruder", active_extruder);
+    SERIAL_ECHOLNPAIR("(3) Move gently to park position of active extruder", active_extruder);
     DEBUG_POS("Moving ParkPos", current_position);
 
     current_position.y -= SWITCHING_TOOLHEAD_Y_CLEAR;
@@ -822,23 +691,16 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
 
 #endif // ELECTROMAGNETIC_SWITCHING_TOOLHEAD
 
-#if HAS_EXTRUDERS
+#if EXTRUDERS
   inline void invalid_extruder_error(const uint8_t e) {
     SERIAL_ECHO_START();
-    SERIAL_CHAR('T'); SERIAL_ECHO(e);
+    SERIAL_CHAR('T'); SERIAL_ECHO(int(e));
     SERIAL_CHAR(' '); SERIAL_ECHOLNPGM(STR_INVALID_EXTRUDER);
   }
 #endif
 
 #if ENABLED(DUAL_X_CARRIAGE)
 
-  /**
-   * @brief Dual X Tool Change
-   * @details Change tools, with extra behavior based on current mode
-   *
-   * @param new_tool Tool index to activate
-   * @param no_move Flag indicating no moves should take place
-   */
   inline void dualx_tool_change(const uint8_t new_tool, bool &no_move) {
 
     DEBUG_ECHOPGM("Dual X Carriage Mode ");
@@ -849,16 +711,17 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
       case DXC_MIRRORED_MODE:     DEBUG_ECHOLNPGM("MIRRORED");     break;
     }
 
-    // Get the home position of the currently-active tool
     const float xhome = x_home_pos(active_extruder);
-
-    if (dual_x_carriage_mode == DXC_AUTO_PARK_MODE                  // If Auto-Park mode is enabled
-        && marlin.isRunning() && !no_move                           // ...and movement is permitted
-        && (delayed_move_time || current_position.x != xhome)       // ...and delayed_move_time is set OR not "already parked"...
+    if (dual_x_carriage_mode == DXC_AUTO_PARK_MODE
+        && IsRunning() && !no_move
+        && (delayed_move_time || current_position.x != xhome)
     ) {
-      DEBUG_ECHOLNPGM("MoveX to ", xhome);
+
+      DEBUG_ECHOLNPAIR("MoveX to ", xhome);
+
+      // Park old head
       current_position.x = xhome;
-      line_to_current_position(planner.settings.max_feedrate_mm_s[X_AXIS]);   // Park the current head
+      line_to_current_position(planner.settings.max_feedrate_mm_s[X_AXIS]);
       planner.synchronize();
     }
 
@@ -873,22 +736,21 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
     switch (dual_x_carriage_mode) {
       case DXC_FULL_CONTROL_MODE:
         // New current position is the position of the activated extruder
-        current_position.x = inactive_extruder_x;
+        current_position.x = inactive_extruder_x_pos;
         // Save the inactive extruder's position (from the old current_position)
-        inactive_extruder_x = destination.x;
-        DEBUG_ECHOLNPGM("DXC Full Control curr.x=", current_position.x, " dest.x=", destination.x);
+        inactive_extruder_x_pos = destination.x;
         break;
       case DXC_AUTO_PARK_MODE:
-        idex_set_parked();
+        // record current raised toolhead position for use by unpark
+        raised_parked_position = current_position;
+        active_extruder_parked = true;
+        delayed_move_time = 0;
         break;
       default:
         break;
     }
 
-    // Ensure X axis DIR pertains to the correct carriage
-    stepper.apply_directions();
-
-    DEBUG_ECHOLNPGM("Active extruder parked: ", active_extruder_parked ? "yes" : "no");
+    DEBUG_ECHOLNPAIR("Active extruder parked: ", active_extruder_parked ? "yes" : "no");
     DEBUG_POS("New extruder (parked)", current_position);
   }
 
@@ -899,209 +761,75 @@ void fast_line_to_current(const AxisEnum fr_axis) { _line_to_current(fr_axis, 0.
  */
 #if ENABLED(TOOLCHANGE_FILAMENT_SWAP)
 
-  #define DEBUG_OUT ENABLED(DEBUG_TOOLCHANGE_FILAMENT_SWAP)
-  #include "../core/debug_out.h"
+void tool_change_prime() {
+  if (toolchange_settings.extra_prime > 0
+    && TERN(PREVENT_COLD_EXTRUSION, !thermalManager.targetTooColdToExtrude(active_extruder), 1)
+  ) {
+    destination = current_position; // Remember the old position
 
-  // Define any variables required
-  static Flags<EXTRUDERS> extruder_was_primed; // Extruders primed status
+    const bool ok = TERN1(TOOLCHANGE_PARK, all_axes_homed() && toolchange_settings.enable_park);
 
-  #if ENABLED(TOOLCHANGE_FS_PRIME_FIRST_USED)
-    bool enable_first_prime; // As set by M217 V
-  #endif
-
-  // Cool down with fan
-  inline void filament_swap_cooling() {
     #if HAS_FAN && TOOLCHANGE_FS_FAN >= 0
-      thermalManager.fan_speed[TOOLCHANGE_FS_FAN] = toolchange_settings.fan_speed;
-      gcode.dwell(SEC_TO_MS(toolchange_settings.fan_time));
-      thermalManager.fan_speed[TOOLCHANGE_FS_FAN] = FAN_OFF_PWM;
+      // Store and stop fan. Restored on any exit.
+      REMEMBER(fan, thermalManager.fan_speed[TOOLCHANGE_FS_FAN], 0);
     #endif
-  }
 
-  /**
-   * Check if too cold to move the specified tool
-   *
-   * Returns TRUE if too cold to move (also echos message: STR_ERR_HOTEND_TOO_COLD)
-   * Returns FALSE if able to  move.
-   */
-  bool too_cold(uint8_t toolID) {
-    if (!DEBUGGING(DRYRUN) && thermalManager.targetTooColdToExtrude(toolID)) {
-      SERIAL_ECHO_MSG(STR_ERR_HOTEND_TOO_COLD);
-      return true;
-    }
-    return false;
-  }
-
-  /**
-   * Cutting recovery -- Recover from cutting retraction that occurs at the end of nozzle priming
-   *
-   * If the active_extruder is up to temp (!too_cold):
-   *  Extrude filament distance = toolchange_settings.extra_resume + toolchange_settings.wipe_retract
-   *  current_position.e = e;
-   *  sync_plan_position_e();
-   */
-  void extruder_cutting_recover(const float e) {
-    if (too_cold(active_extruder)) return;
-    const float dist = toolchange_settings.extra_resume + toolchange_settings.wipe_retract;
-    DEBUG_ECHOLNPGM("Performing Cutting Recover | Distance: ", dist, " | Speed: ", MMM_TO_MMS(toolchange_settings.unretract_speed), "mm/s");
-    unscaled_e_move(dist, MMM_TO_MMS(toolchange_settings.unretract_speed));
-
-    DEBUG_ECHOLNPGM("Set E position: ", e);
-    current_position.e = e;
-    sync_plan_position_e(); // Resume new E Position
-  }
-
-  /**
-   * Prime the currently selected extruder (Filament loading only)
-   * Leave the E position unchanged so subsequent extrusion works properly.
-   *
-   * If too_cold(toolID) returns TRUE -> returns without moving extruder.
-   * Extruders filament = swap_length + extra prime, then performs cutting retraction if enabled.
-   * If cooling fan is enabled, calls filament_swap_cooling();
-   */
-  void extruder_prime() {
-    if (too_cold(active_extruder)) {
-      DEBUG_ECHOLNPGM("Priming Aborted -  Nozzle Too Cold!");
-      return; // Extruder too cold to prime
+    // Z raise
+    if (ok) {
+      // Do a small lift to avoid the workpiece in the move back (below)
+      current_position.z += toolchange_settings.z_raise;
+      #if HAS_SOFTWARE_ENDSTOPS
+        NOMORE(current_position.z, soft_endstop.max.z);
+      #endif
+      fast_line_to_current(Z_AXIS);
+      planner.synchronize();
     }
 
-    feedRate_t fr_mm_s = MMM_TO_MMS(toolchange_settings.unretract_speed); // Set default speed for unretract
-
-    const float resume_current_e = current_position.e;
-
-    #if ENABLED(TOOLCHANGE_FS_SLOW_FIRST_PRIME)
-      /**
-       * Perform first unretract movement at the slower Prime_Speed to avoid breakage on first prime
-       */
-      static Flags<EXTRUDERS> extruder_did_first_prime;  // Extruders first priming status
-      if (!extruder_did_first_prime[active_extruder]) {
-        extruder_did_first_prime.set(active_extruder);   // Log first prime complete
-        // new nozzle - prime at user-specified speed.
-        const feedRate_t prime_mm_s = MMM_TO_MMS(toolchange_settings.prime_speed);
-        DEBUG_ECHOLNPGM("First time priming T", active_extruder, ", reducing speed from ", fr_mm_s, " to ",  prime_mm_s, "mm/s");
-        fr_mm_s = prime_mm_s;
-        unscaled_e_move(0, fr_mm_s);      // Init planner with 0 length move
+    // Park
+    #if ENABLED(TOOLCHANGE_PARK)
+      if (ok) {
+        TERN(TOOLCHANGE_PARK_Y_ONLY,,current_position.x = toolchange_settings.change_point.x);
+        TERN(TOOLCHANGE_PARK_X_ONLY,,current_position.y = toolchange_settings.change_point.y);
+        planner.buffer_line(current_position, MMM_TO_MMS(TOOLCHANGE_PARK_XY_FEEDRATE), active_extruder);
+        planner.synchronize();
       }
     #endif
 
-    // Calculate and perform the priming distance
-    if (toolchange_settings.extra_prime >= 0) {
-      // Positive extra_prime value
-      // - Return filament at speed (fr_mm_s) then extra_prime at prime speed
-      DEBUG_ECHOLNPGM("Loading Filament for T", active_extruder, " | Distance: ", toolchange_settings.swap_length, " | Speed: ", fr_mm_s, "mm/s");
-      unscaled_e_move(toolchange_settings.swap_length, fr_mm_s); // Prime (Unretract) filament by extruding equal to Swap Length (Unretract)
-
-      if (toolchange_settings.extra_prime > 0) {
-        DEBUG_ECHOLNPGM("Performing Extra Priming for T", active_extruder, " | Distance: ", toolchange_settings.extra_prime, " | Speed: ", MMM_TO_MMS(toolchange_settings.prime_speed), "mm/s");
-        unscaled_e_move(toolchange_settings.extra_prime, MMM_TO_MMS(toolchange_settings.prime_speed)); // Extra Prime Distance
-      }
-    }
-    else {
-      // Negative extra_prime value
-      // - Unretract distance (swap length) is reduced by the value of extra_prime
-      const float eswap = toolchange_settings.swap_length + toolchange_settings.extra_prime;
-      DEBUG_ECHOLNPGM("Negative ExtraPrime value - Swap Return Length has been reduced from ", toolchange_settings.swap_length, " to ", eswap);
-      DEBUG_ECHOLNPGM("Loading Filament for T", active_extruder, " | Distance: ", eswap, " | Speed: ", fr_mm_s, "mm/s");
-      unscaled_e_move(eswap, fr_mm_s);
-    }
-
-    extruder_was_primed.set(active_extruder); // Log that this extruder has been primed
+    // Prime (All distances are added and slowed down to ensure secure priming in all circumstances)
+    unscaled_e_move(toolchange_settings.swap_length + toolchange_settings.extra_prime, MMM_TO_MMS(toolchange_settings.prime_speed));
 
     // Cutting retraction
     #if TOOLCHANGE_FS_WIPE_RETRACT
-      DEBUG_ECHOLNPGM("Performing Cutting Retraction | Distance: ", -toolchange_settings.wipe_retract, " | Speed: ", MMM_TO_MMS(toolchange_settings.retract_speed), "mm/s");
-      unscaled_e_move(-toolchange_settings.wipe_retract, MMM_TO_MMS(toolchange_settings.retract_speed));
+      unscaled_e_move(-(TOOLCHANGE_FS_WIPE_RETRACT), MMM_TO_MMS(toolchange_settings.retract_speed));
     #endif
 
-    // Leave E unchanged when priming
-    current_position.e = resume_current_e;
-    sync_plan_position_e();
-
     // Cool down with fan
-    filament_swap_cooling();
-  }
+    #if HAS_FAN && TOOLCHANGE_FS_FAN >= 0
+      thermalManager.fan_speed[TOOLCHANGE_FS_FAN] = toolchange_settings.fan_speed;
+      gcode.dwell(toolchange_settings.fan_time * 1000);
+      thermalManager.fan_speed[TOOLCHANGE_FS_FAN] = 0;
+    #endif
 
-  /**
-   * Sequence to Prime the currently selected extruder
-   * Raise Z, move the ToolChange_Park if enabled, prime the extruder, move back.
-   */
-  void tool_change_prime() {
-
-    DEBUG_SECTION(tcp, "tool_change_prime", true);
-
-    if (!too_cold(active_extruder)) {
-      destination = current_position; // Remember the old position
-
-      const bool ok = TERN0(TOOLCHANGE_PARK, all_axes_homed() && toolchange_settings.enable_park);
-
-      #if HAS_FAN && TOOLCHANGE_FS_FAN >= 0
-        // Store and stop fan. Restored on any exit.
-        REMEMBER(fan, thermalManager.fan_speed[TOOLCHANGE_FS_FAN], 0);
-      #endif
-
-      // Z raise
+    // Move back
+    #if ENABLED(TOOLCHANGE_PARK)
       if (ok) {
-        // Do a small lift to avoid the workpiece in the move back (below)
-        current_position.z += toolchange_settings.z_raise;
-        TERN_(HAS_SOFTWARE_ENDSTOPS, NOMORE(current_position.z, soft_endstop.max.z));
-        fast_line_to_current(Z_AXIS);
-        planner.synchronize();
-      }
-
-      // Park
-      #if ENABLED(TOOLCHANGE_PARK)
-        if (ok) {
-          IF_DISABLED(TOOLCHANGE_PARK_Y_ONLY, current_position.x = toolchange_settings.change_point.x);
-          IF_DISABLED(TOOLCHANGE_PARK_X_ONLY, current_position.y = toolchange_settings.change_point.y);
-          #if NONE(TOOLCHANGE_PARK_X_ONLY, TOOLCHANGE_PARK_Y_ONLY)
-            SECONDARY_AXIS_CODE(
-              current_position.i = toolchange_settings.change_point.i,
-              current_position.j = toolchange_settings.change_point.j,
-              current_position.k = toolchange_settings.change_point.k,
-              current_position.u = toolchange_settings.change_point.u,
-              current_position.v = toolchange_settings.change_point.v,
-              current_position.w = toolchange_settings.change_point.w
-            );
-          #endif
-          planner.buffer_line(current_position, MMM_TO_MMS(TOOLCHANGE_PARK_XY_FEEDRATE), active_extruder);
-          planner.synchronize();
-        }
-      #endif
-
-      // Prime without changing E
-      extruder_prime();
-
-      // Move back
-      #if ENABLED(TOOLCHANGE_PARK)
-        if (ok) {
-          #if ENABLED(TOOLCHANGE_NO_RETURN)
-            destination.x = current_position.x;
-            destination.y = current_position.y;
-          #endif
-          do_blocking_move_to_xy(destination, MMM_TO_MMS(TOOLCHANGE_PARK_XY_FEEDRATE));
+        #if ENABLED(TOOLCHANGE_NO_RETURN)
           do_blocking_move_to_z(destination.z, planner.settings.max_feedrate_mm_s[Z_AXIS]);
-          planner.synchronize();
-        }
-      #endif
+        #else
+          do_blocking_move_to(destination, MMM_TO_MMS(TOOLCHANGE_PARK_XY_FEEDRATE));
+        #endif
+      }
+    #endif
 
-      // Clone previous position
-      extruder_cutting_recover(destination.e); // Cutting recover
+    // Cutting recover
+    unscaled_e_move(toolchange_settings.extra_resume + TOOLCHANGE_FS_WIPE_RETRACT, MMM_TO_MMS(toolchange_settings.unretract_speed));
 
-      // Retract if previously retracted
-      #if ENABLED(FWRETRACT)
-        if (fwretract.retracted[active_extruder])
-          unscaled_e_move(-fwretract.settings.retract_length, fwretract.settings.retract_feedrate_mm_s);
-      #endif
-
-      // If resume_position is negative
-      if (current_position.e < 0) unscaled_e_move(current_position.e, MMM_TO_MMS(toolchange_settings.retract_speed));
-
-      planner.synchronize();
-      planner.set_e_position_mm(current_position.e); // Extruder primed and ready
-    }
+    planner.synchronize();
+    current_position.e = destination.e;
+    sync_plan_position_e(); // Resume at the old E position
   }
-
-#endif // TOOLCHANGE_FILAMENT_SWAP
+}
+#endif
 
 /**
  * Perform a tool-change, which may result in moving the
@@ -1124,13 +852,7 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
       mixer.T(new_tool);
     #endif
 
-  #elif HAS_PRUSA_MMU3
-
-    UNUSED(no_move);
-
-    mmu3.tool_change(new_tool);
-
-  #elif HAS_PRUSA_MMU2
+  #elif ENABLED(PRUSA_MMU2)
 
     UNUSED(no_move);
 
@@ -1148,12 +870,12 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
     if (new_tool) invalid_extruder_error(new_tool);
     return;
 
-  #elif HAS_MULTI_EXTRUDER
+  #else // EXTRUDERS > 1
 
     planner.synchronize();
 
     #if ENABLED(DUAL_X_CARRIAGE)  // Only T0 allowed if the Printer is in DXC_DUPLICATION_MODE or DXC_MIRRORED_MODE
-      if (new_tool != 0 && idex_is_duplicating())
+      if (new_tool != 0 && dxc_is_duplicating())
          return invalid_extruder_error(new_tool);
     #endif
 
@@ -1165,7 +887,7 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
       DEBUG_ECHOLNPGM("No move (not homed)");
     }
 
-    TERN_(HAS_MARLINUI_MENU, if (!no_move) ui.update());
+    TERN_(HAS_LCD_MENU, if (!no_move) ui.return_to_status());
 
     #if ENABLED(DUAL_X_CARRIAGE)
       const bool idex_full_control = dual_x_carriage_mode == DXC_FULL_CONTROL_MODE;
@@ -1176,33 +898,37 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
     const uint8_t old_tool = active_extruder;
     const bool can_move_away = !no_move && !idex_full_control;
 
-    #if ENABLED(AUTO_BED_LEVELING_UBL)
-      // Workaround for UBL mesh boundary, possibly?
+    #if HAS_LEVELING
+      // Set current position to the physical position
       TEMPORARY_BED_LEVELING_STATE(false);
     #endif
 
-    // First tool priming. To prime again, reboot the machine. -- Should only occur for first T0 after powerup!
-    #if ENABLED(TOOLCHANGE_FS_PRIME_FIRST_USED)
-      if (enable_first_prime && old_tool == 0 && new_tool == 0 && !extruder_was_primed[0]) {
+    // First tool priming. To prime again, reboot the machine.
+    #if BOTH(TOOLCHANGE_FILAMENT_SWAP, TOOLCHANGE_FS_PRIME_FIRST_USED)
+      static bool first_tool_is_primed = false;
+      if (new_tool == old_tool && !first_tool_is_primed && enable_first_prime) {
         tool_change_prime();
-        TERN_(TOOLCHANGE_FS_INIT_BEFORE_SWAP, toolchange_extruder_ready.set(old_tool)); // Primed and initialized
+        first_tool_is_primed = true;
+        toolchange_extruder_ready[old_tool] = true; // Primed and initialized
       }
     #endif
 
-    if (new_tool != old_tool || TERN0(PARKING_EXTRUDER, extruder_parked)) { // PARKING_EXTRUDER may need to attach old_tool when homing
+    if (new_tool != old_tool) {
       destination = current_position;
 
-      #if ALL(TOOLCHANGE_FILAMENT_SWAP, HAS_FAN) && TOOLCHANGE_FS_FAN >= 0
+      #if BOTH(TOOLCHANGE_FILAMENT_SWAP, HAS_FAN) && TOOLCHANGE_FS_FAN >= 0
         // Store and stop fan. Restored on any exit.
         REMEMBER(fan, thermalManager.fan_speed[TOOLCHANGE_FS_FAN], 0);
       #endif
 
       // Z raise before retraction
-      #if ENABLED(TOOLCHANGE_ZRAISE_BEFORE_RETRACT) && !HAS_SWITCHING_NOZZLE
+      #if ENABLED(TOOLCHANGE_ZRAISE_BEFORE_RETRACT) && DISABLED(SWITCHING_NOZZLE)
         if (can_move_away && TERN1(TOOLCHANGE_PARK, toolchange_settings.enable_park)) {
           // Do a small lift to avoid the workpiece in the move back (below)
           current_position.z += toolchange_settings.z_raise;
-          TERN_(HAS_SOFTWARE_ENDSTOPS, NOMORE(current_position.z, soft_endstop.max.z));
+          #if HAS_SOFTWARE_ENDSTOPS
+            NOMORE(current_position.z, soft_endstop.max.z);
+          #endif
           fast_line_to_current(Z_AXIS);
           planner.synchronize();
         }
@@ -1210,20 +936,27 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
 
       // Unload / Retract
       #if ENABLED(TOOLCHANGE_FILAMENT_SWAP)
-        const bool should_swap = can_move_away && toolchange_settings.swap_length;
+        const bool should_swap = can_move_away && toolchange_settings.swap_length,
+                   too_cold = TERN0(PREVENT_COLD_EXTRUSION,
+                     !DEBUGGING(DRYRUN) && (thermalManager.targetTooColdToExtrude(old_tool) || thermalManager.targetTooColdToExtrude(new_tool))
+                   );
         if (should_swap) {
-          if (too_cold(old_tool)) {
-            // If SingleNozzle setup is too cold, unable to perform tool_change.
+          if (too_cold) {
+            SERIAL_ECHO_MSG(STR_ERR_HOTEND_TOO_COLD);
             if (ENABLED(SINGLENOZZLE)) { active_extruder = new_tool; return; }
           }
-          else if (extruder_was_primed[old_tool]) {
-            // Retract the old extruder if it was previously primed
-            // To-Do: Should SingleNozzle always retract?
-            DEBUG_ECHOLNPGM("Retracting Filament for T", old_tool, ". | Distance: ", toolchange_settings.swap_length, " | Speed: ", MMM_TO_MMS(toolchange_settings.retract_speed), "mm/s");
-            unscaled_e_move(-toolchange_settings.swap_length, MMM_TO_MMS(toolchange_settings.retract_speed));
+          else {
+            #if ENABLED(TOOLCHANGE_FS_PRIME_FIRST_USED)
+              // For first new tool, change without unloading the old. 'Just prime/init the new'
+              if (first_tool_is_primed)
+                unscaled_e_move(-toolchange_settings.swap_length, MMM_TO_MMS(toolchange_settings.retract_speed));
+              first_tool_is_primed = true; // The first new tool will be primed by toolchanging
+            #endif
           }
         }
       #endif
+
+      TERN_(SWITCHING_NOZZLE_TWO_SERVOS, raise_nozzle(old_tool));
 
       REMEMBER(fr, feedrate_mm_s, XY_PROBE_FEEDRATE_MM_S);
 
@@ -1240,30 +973,22 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
         #endif
       #endif
 
-      #if NONE(TOOLCHANGE_ZRAISE_BEFORE_RETRACT, HAS_SWITCHING_NOZZLE)
+      #if DISABLED(TOOLCHANGE_ZRAISE_BEFORE_RETRACT) && DISABLED(SWITCHING_NOZZLE)
         if (can_move_away && TERN1(TOOLCHANGE_PARK, toolchange_settings.enable_park)) {
           // Do a small lift to avoid the workpiece in the move back (below)
           current_position.z += toolchange_settings.z_raise;
-          TERN_(HAS_SOFTWARE_ENDSTOPS, NOMORE(current_position.z, soft_endstop.max.z));
+          #if HAS_SOFTWARE_ENDSTOPS
+            NOMORE(current_position.z, soft_endstop.max.z);
+          #endif
           fast_line_to_current(Z_AXIS);
         }
       #endif
 
       // Toolchange park
-      #if ENABLED(TOOLCHANGE_PARK) && !HAS_SWITCHING_NOZZLE
+      #if ENABLED(TOOLCHANGE_PARK) && DISABLED(SWITCHING_NOZZLE)
         if (can_move_away && toolchange_settings.enable_park) {
-          IF_DISABLED(TOOLCHANGE_PARK_Y_ONLY, current_position.x = toolchange_settings.change_point.x);
-          IF_DISABLED(TOOLCHANGE_PARK_X_ONLY, current_position.y = toolchange_settings.change_point.y);
-          #if NONE(TOOLCHANGE_PARK_X_ONLY, TOOLCHANGE_PARK_Y_ONLY)
-            SECONDARY_AXIS_CODE(
-              current_position.i = toolchange_settings.change_point.i,
-              current_position.j = toolchange_settings.change_point.j,
-              current_position.k = toolchange_settings.change_point.k,
-              current_position.u = toolchange_settings.change_point.u,
-              current_position.v = toolchange_settings.change_point.v,
-              current_position.w = toolchange_settings.change_point.w
-            );
-          #endif
+          TERN(TOOLCHANGE_PARK_Y_ONLY,,current_position.x = toolchange_settings.change_point.x);
+          TERN(TOOLCHANGE_PARK_X_ONLY,,current_position.y = toolchange_settings.change_point.y);
           planner.buffer_line(current_position, MMM_TO_MMS(TOOLCHANGE_PARK_XY_FEEDRATE), old_tool);
           planner.synchronize();
         }
@@ -1288,68 +1013,100 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
         magnetic_switching_toolhead_tool_change(new_tool, no_move);
       #elif ENABLED(ELECTROMAGNETIC_SWITCHING_TOOLHEAD)                 // Magnetic Switching ToolChanger
         em_switching_toolhead_tool_change(new_tool, no_move);
-      #elif ENABLED(SWITCHING_NOZZLE)                                   // Switching Nozzle
+      #elif ENABLED(SWITCHING_NOZZLE) && !SWITCHING_NOZZLE_TWO_SERVOS   // Switching Nozzle (single servo)
         // Raise by a configured distance to avoid workpiece, except with
         // SWITCHING_NOZZLE_TWO_SERVOS, as both nozzles will lift instead.
-        TERN_(SWITCHING_NOZZLE_TWO_SERVOS, raise_nozzle(old_tool));
         if (!no_move) {
-          const float newz = current_position.z + _MAX(-diff.z, 0.0);
+          #if HAS_SOFTWARE_ENDSTOPS
+            const float maxz = _MIN(soft_endstop.max.z, Z_MAX_POS);
+          #else
+            constexpr float maxz = Z_MAX_POS;
+          #endif
+
           // Check if Z has space to compensate at least z_offset, and if not, just abort now
-          const float maxz = _MIN(TERN(HAS_SOFTWARE_ENDSTOPS, soft_endstop.max.z, Z_MAX_POS), Z_MAX_POS);
+          const float newz = current_position.z + _MAX(-diff.z, 0.0);
           if (newz > maxz) return;
+
           current_position.z = _MIN(newz + toolchange_settings.z_raise, maxz);
           fast_line_to_current(Z_AXIS);
         }
-        #if SWITCHING_NOZZLE_TWO_SERVOS                                 // Switching Nozzle with two servos
-          lower_nozzle(new_tool);
-        #else
-          move_nozzle_servo(new_tool);
-        #endif
-      #elif ANY(MECHANICAL_SWITCHING_EXTRUDER, MECHANICAL_SWITCHING_NOZZLE)
-        if (!no_move) {
-          current_position.z = _MIN(current_position.z + toolchange_settings.z_raise, _MIN(TERN(HAS_SOFTWARE_ENDSTOPS, soft_endstop.max.z, Z_MAX_POS), Z_MAX_POS));
-          fast_line_to_current(Z_AXIS);
-        }
+        move_nozzle_servo(new_tool);
       #endif
 
-      IF_DISABLED(DUAL_X_CARRIAGE, active_extruder = new_tool); // Set the new active extruder
-
-      TERN_(TOOL_SENSOR, tool_sensor_disabled = false);
-
-      (void)check_tool_sensor_stats(active_extruder, true);
+      // Set the new active extruder
+      if (DISABLED(DUAL_X_CARRIAGE)) active_extruder = new_tool;
 
       // The newly-selected extruder XYZ is actually at...
-      DEBUG_ECHOLNPGM("Offset Tool XYZ by { ", diff.x, ", ", diff.y, ", ", diff.z, " }");
+      DEBUG_ECHOLNPAIR("Offset Tool XYZ by { ", diff.x, ", ", diff.y, ", ", diff.z, " }");
       current_position += diff;
 
       // Tell the planner the new "current position"
       sync_plan_position();
 
       #if ENABLED(DELTA)
-        //LOOP_NUM_AXES(i) update_software_endstops(i); // or modify the constrain function
+        //LOOP_XYZ(i) update_software_endstops(i); // or modify the constrain function
         const bool safe_to_move = current_position.z < delta_clip_start_height - 1;
       #else
         constexpr bool safe_to_move = true;
       #endif
 
       // Return to position and lower again
-      const bool should_move = safe_to_move && !no_move && marlin.isRunning();
+      const bool should_move = safe_to_move && !no_move && IsRunning();
       if (should_move) {
 
-        #if ANY(SINGLENOZZLE_STANDBY_TEMP, SINGLENOZZLE_STANDBY_FAN)
-          thermalManager.singlenozzle_change(old_tool, new_tool);
+        #if BOTH(HAS_FAN, SINGLENOZZLE_STANDBY_FAN)
+          singlenozzle_fan_speed[old_tool] = thermalManager.fan_speed[0];
+          thermalManager.fan_speed[0] = singlenozzle_fan_speed[new_tool];
+        #endif
+
+        #if ENABLED(SINGLENOZZLE_STANDBY_TEMP)
+          singlenozzle_temp[old_tool] = thermalManager.temp_hotend[0].target;
+          if (singlenozzle_temp[new_tool] && singlenozzle_temp[new_tool] != singlenozzle_temp[old_tool]) {
+            thermalManager.setTargetHotend(singlenozzle_temp[new_tool], 0);
+            TERN_(AUTOTEMP, planner.autotemp_update());
+            TERN_(HAS_DISPLAY, thermalManager.set_heating_message(0));
+            (void)thermalManager.wait_for_hotend(0, false);  // Wait for heating or cooling
+          }
         #endif
 
         #if ENABLED(TOOLCHANGE_FILAMENT_SWAP)
-          if (should_swap && !too_cold(active_extruder))
-            extruder_prime(); // Prime selected Extruder
+          if (should_swap && !too_cold) {
+
+            float fr = toolchange_settings.unretract_speed;
+
+            #if ENABLED(TOOLCHANGE_FS_INIT_BEFORE_SWAP)
+              if (!toolchange_extruder_ready[new_tool]) {
+                toolchange_extruder_ready[new_tool] = true;
+                fr = toolchange_settings.prime_speed;       // Next move is a prime
+                unscaled_e_move(0, MMM_TO_MMS(fr));         // Init planner with 0 length move
+              }
+            #endif
+
+            // Unretract (or Prime)
+            unscaled_e_move(toolchange_settings.swap_length, MMM_TO_MMS(fr));
+
+            // Extra Prime
+            unscaled_e_move(toolchange_settings.extra_prime, MMM_TO_MMS(toolchange_settings.prime_speed));
+
+            // Cutting retraction
+            #if TOOLCHANGE_FS_WIPE_RETRACT
+              unscaled_e_move(-(TOOLCHANGE_FS_WIPE_RETRACT), MMM_TO_MMS(toolchange_settings.retract_speed));
+            #endif
+
+            // Cool down with fan
+            #if HAS_FAN && TOOLCHANGE_FS_FAN >= 0
+              thermalManager.fan_speed[TOOLCHANGE_FS_FAN] = toolchange_settings.fan_speed;
+              gcode.dwell(toolchange_settings.fan_time * 1000);
+              thermalManager.fan_speed[TOOLCHANGE_FS_FAN] = 0;
+            #endif
+          }
         #endif
 
         // Prevent a move outside physical bounds
         #if ENABLED(MAGNETIC_SWITCHING_TOOLHEAD)
           // If the original position is within tool store area, go to X origin at once
           if (destination.y < SWITCHING_TOOLHEAD_Y_POS + SWITCHING_TOOLHEAD_Y_CLEAR) {
-            current_position.x = X_MIN_POS;
+            current_position.x = 0;
             planner.buffer_line(current_position, planner.settings.max_feedrate_mm_s[X_AXIS], new_tool);
             planner.synchronize();
           }
@@ -1363,8 +1120,10 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
             // Just move back down
             DEBUG_ECHOLNPGM("Move back Z only");
 
-            if (TERN1(TOOLCHANGE_PARK, toolchange_settings.enable_park))
-              do_blocking_move_to_z(destination.z, planner.settings.max_feedrate_mm_s[Z_AXIS]);
+            #if ENABLED(TOOLCHANGE_PARK)
+              if (toolchange_settings.enable_park)
+            #endif
+            do_blocking_move_to_z(destination.z, planner.settings.max_feedrate_mm_s[Z_AXIS]);
 
           #else
             // Move back to the original (or adjusted) position
@@ -1373,20 +1132,8 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
             #if ENABLED(TOOLCHANGE_PARK)
               if (toolchange_settings.enable_park) do_blocking_move_to_xy_z(destination, destination.z, MMM_TO_MMS(TOOLCHANGE_PARK_XY_FEEDRATE));
             #else
-              do_blocking_move_to_xy(destination, planner.settings.max_feedrate_mm_s[X_AXIS]* 0.5f);
-
-              // If using MECHANICAL_SWITCHING extruder/nozzle, set HOTEND_OFFSET in Z axis after running EVENT_GCODE_TOOLCHANGE below.
-              #if NONE(MECHANICAL_SWITCHING_EXTRUDER, MECHANICAL_SWITCHING_NOZZLE)
-                do_blocking_move_to_z(destination.z, planner.settings.max_feedrate_mm_s[Z_AXIS]);
-                SECONDARY_AXIS_CODE(
-                  do_blocking_move_to_i(destination.i, planner.settings.max_feedrate_mm_s[I_AXIS]),
-                  do_blocking_move_to_j(destination.j, planner.settings.max_feedrate_mm_s[J_AXIS]),
-                  do_blocking_move_to_k(destination.k, planner.settings.max_feedrate_mm_s[K_AXIS]),
-                  do_blocking_move_to_u(destination.u, planner.settings.max_feedrate_mm_s[U_AXIS]),
-                  do_blocking_move_to_v(destination.v, planner.settings.max_feedrate_mm_s[V_AXIS]),
-                  do_blocking_move_to_w(destination.w, planner.settings.max_feedrate_mm_s[W_AXIS])
-                );
-              #endif
+              do_blocking_move_to_xy(destination, planner.settings.max_feedrate_mm_s[X_AXIS]);
+              do_blocking_move_to_z(destination.z, planner.settings.max_feedrate_mm_s[Z_AXIS]);
             #endif
 
           #endif
@@ -1395,8 +1142,11 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
         else DEBUG_ECHOLNPGM("Move back skipped");
 
         #if ENABLED(TOOLCHANGE_FILAMENT_SWAP)
-          if (should_swap && !too_cold(active_extruder)) {
-            extruder_cutting_recover(0); // New extruder primed and set to 0
+          if (should_swap && !too_cold) {
+            // Cutting recover
+            unscaled_e_move(toolchange_settings.extra_resume + TOOLCHANGE_FS_WIPE_RETRACT, MMM_TO_MMS(toolchange_settings.unretract_speed));
+            current_position.e = 0;
+            sync_plan_position_e(); // New extruder primed and set to 0
 
             // Restart Fan
             #if HAS_FAN && TOOLCHANGE_FS_FAN >= 0
@@ -1405,31 +1155,29 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
           }
         #endif
 
-        TERN_(DUAL_X_CARRIAGE, idex_set_parked(false));
-      } // should_move
+        TERN_(DUAL_X_CARRIAGE, active_extruder_parked = false);
+      }
 
-      #if HAS_SWITCHING_NOZZLE
+      #if ENABLED(SWITCHING_NOZZLE)
         // Move back down. (Including when the new tool is higher.)
         if (!should_move)
           do_blocking_move_to_z(destination.z, planner.settings.max_feedrate_mm_s[Z_AXIS]);
       #endif
 
-    } // (new_tool != old_tool)
-    else {
-      // For switching-nozzle-with-servos you may have manually-edited servo angles
-      // or other functions that can affect angles. So here we ensure a T# command
-      // restores active tool position even when recalling the same tool.
+      TERN_(PRUSA_MMU2, mmu2.tool_change(new_tool));
+
       TERN_(SWITCHING_NOZZLE_TWO_SERVOS, lower_nozzle(new_tool));
-    }
+
+    } // (new_tool != old_tool)
 
     planner.synchronize();
 
     #if ENABLED(EXT_SOLENOID) && DISABLED(PARKING_EXTRUDER)
       disable_all_solenoids();
-      enable_solenoid(active_extruder);
+      enable_solenoid_on_active_extruder();
     #endif
 
-    #if HAS_PRUSA_MMU1
+    #if ENABLED(MK2_MULTIPLEXER)
       if (new_tool >= E_STEPPERS) return invalid_extruder_error(new_tool);
       select_multiplexed_stepper(new_tool);
     #endif
@@ -1441,104 +1189,38 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
 
     TERN_(HAS_FANMUX, fanmux_switch(active_extruder));
 
-    if (ENABLED(EVENT_GCODE_TOOLCHANGE_ALWAYS_RUN) || !no_move) {
+    #ifdef EVENT_GCODE_AFTER_TOOLCHANGE
+      if (!no_move && TERN1(DUAL_X_CARRIAGE, dual_x_carriage_mode == DXC_AUTO_PARK_MODE))
+        gcode.process_subcommands_now_P(PSTR(EVENT_GCODE_AFTER_TOOLCHANGE));
+    #endif
 
-      #if ANY(TC_GCODE_USE_GLOBAL_X, TC_GCODE_USE_GLOBAL_Y, TC_GCODE_USE_GLOBAL_Z)
-        // G0/G1/G2/G3/G5 moves are relative to the active tool.
-        // Shift the workspace to make custom moves relative to T0.
-        xyz_pos_t old_workspace_offset;
-        if (new_tool > 0) {
-          old_workspace_offset = workspace_offset;
-          const xyz_pos_t &he = hotend_offset[new_tool];
-          TERN_(TC_GCODE_USE_GLOBAL_X, workspace_offset.x -= he.x);
-          TERN_(TC_GCODE_USE_GLOBAL_Y, workspace_offset.y -= he.y);
-          TERN_(TC_GCODE_USE_GLOBAL_Z, workspace_offset.z -= he.z);
-        }
-      #endif
+    SERIAL_ECHO_START();
+    SERIAL_ECHOLNPAIR(STR_ACTIVE_EXTRUDER, int(active_extruder));
 
-      switch (new_tool) {
-        default: break;
-        #ifdef EVENT_GCODE_TOOLCHANGE_T0
-          case 0: gcode.process_subcommands_now(F(EVENT_GCODE_TOOLCHANGE_T0)); break;
-        #endif
-        #ifdef EVENT_GCODE_TOOLCHANGE_T1
-          case 1: gcode.process_subcommands_now(F(EVENT_GCODE_TOOLCHANGE_T1)); break;
-        #endif
-        #ifdef EVENT_GCODE_TOOLCHANGE_T2
-          case 2: gcode.process_subcommands_now(F(EVENT_GCODE_TOOLCHANGE_T2)); break;
-        #endif
-        #ifdef EVENT_GCODE_TOOLCHANGE_T3
-          case 3: gcode.process_subcommands_now(F(EVENT_GCODE_TOOLCHANGE_T3)); break;
-        #endif
-        #ifdef EVENT_GCODE_TOOLCHANGE_T4
-          case 4: gcode.process_subcommands_now(F(EVENT_GCODE_TOOLCHANGE_T4)); break;
-        #endif
-        #ifdef EVENT_GCODE_TOOLCHANGE_T5
-          case 5: gcode.process_subcommands_now(F(EVENT_GCODE_TOOLCHANGE_T5)); break;
-        #endif
-        #ifdef EVENT_GCODE_TOOLCHANGE_T6
-          case 6: gcode.process_subcommands_now(F(EVENT_GCODE_TOOLCHANGE_T6)); break;
-        #endif
-        #ifdef EVENT_GCODE_TOOLCHANGE_T7
-          case 7: gcode.process_subcommands_now(F(EVENT_GCODE_TOOLCHANGE_T7)); break;
-        #endif
-      }
-
-      #if ANY(TC_GCODE_USE_GLOBAL_X, TC_GCODE_USE_GLOBAL_Y, TC_GCODE_USE_GLOBAL_Z)
-        if (new_tool > 0) workspace_offset = old_workspace_offset;
-      #endif
-
-      // If using MECHANICAL_SWITCHING extruder/nozzle, set HOTEND_OFFSET in Z axis after running EVENT_GCODE_TOOLCHANGE
-      // so that nozzle does not lower below print surface if new hotend Z offset is higher than old hotend Z offset.
-      #if ANY(MECHANICAL_SWITCHING_EXTRUDER, MECHANICAL_SWITCHING_NOZZLE)
-        #if HAS_HOTEND_OFFSET
-          xyz_pos_t diff = hotend_offset[new_tool] - hotend_offset[old_tool];
-          TERN_(DUAL_X_CARRIAGE, diff.x = 0);
-        #else
-          constexpr xyz_pos_t diff{0};
-        #endif
-
-        if (!no_move) {
-          // Move to new hotend Z offset and reverse Z_RAISE
-          do_blocking_move_to_z(
-            _MIN(
-              _MAX((destination.z - diff.z) - toolchange_settings.z_raise,
-              _MAX(TERN(HAS_SOFTWARE_ENDSTOPS, soft_endstop.min.z, Z_MIN_POS), Z_MIN_POS)
-            ),
-            _MIN(TERN(HAS_SOFTWARE_ENDSTOPS, soft_endstop.max.z, Z_MAX_POS), Z_MAX_POS)),
-            planner.settings.max_feedrate_mm_s[Z_AXIS]
-          );
-        }
-      #endif
-
-      #ifdef EVENT_GCODE_AFTER_TOOLCHANGE
-        if (TERN1(DUAL_X_CARRIAGE, dual_x_carriage_mode == DXC_AUTO_PARK_MODE))
-          gcode.process_subcommands_now(F(EVENT_GCODE_AFTER_TOOLCHANGE));
-      #endif
-
-    } // !no_move
-
-    SERIAL_ECHOLNPGM(STR_ACTIVE_EXTRUDER, active_extruder);
-
-  #endif // HAS_MULTI_EXTRUDER
+  #endif // EXTRUDERS > 1
 }
 
 #if ENABLED(TOOLCHANGE_MIGRATION_FEATURE)
 
-  #define DEBUG_OUT ENABLED(DEBUG_TOOLCHANGE_MIGRATION_FEATURE)
-  #include "../core/debug_out.h"
-
   bool extruder_migration() {
 
-    if (thermalManager.targetTooColdToExtrude(active_extruder)) {
-      DEBUG_ECHOLNPGM("Migration Source Too Cold");
-      return false;
-    }
+    #if ENABLED(PREVENT_COLD_EXTRUSION)
+      if (thermalManager.targetTooColdToExtrude(active_extruder)) {
+        #if ENABLED(DEBUG_TOOLCHANGE_MIGRATION_FEATURE)
+          SERIAL_ECHOLN("Migration Source Too Cold");
+        #endif
+        return false;
+      }
+    #endif
 
     // No auto-migration or specified target?
     if (!migration.target && active_extruder >= migration.last) {
-      DEBUG_ECHO_MSG("No Migration Target");
-      DEBUG_ECHO_MSG("Target: ", migration.target, " Last: ", migration.last, " Active: ", active_extruder);
+      #if ENABLED(DEBUG_TOOLCHANGE_MIGRATION_FEATURE)
+        SERIAL_ECHO_MSG("No Migration Target");
+        SERIAL_ECHO_MSG("Target: ", migration.target,
+                        " Last: ", migration.last,
+                        " Active: ", active_extruder);
+      #endif
       migration.automode = false;
       return false;
     }
@@ -1548,7 +1230,9 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
     uint8_t migration_extruder = active_extruder;
 
     if (migration.target) {
-      DEBUG_ECHOLNPGM("Migration using fixed target");
+      #if ENABLED(DEBUG_TOOLCHANGE_MIGRATION_FEATURE)
+        SERIAL_ECHOLN("Migration using fixed target");
+      #endif
       // Specified target ok?
       const int16_t t = migration.target - 1;
       if (t != active_extruder) migration_extruder = t;
@@ -1557,12 +1241,16 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
       migration_extruder++;
 
     if (migration_extruder == active_extruder) {
-      DEBUG_ECHOLNPGM("Migration source matches active");
+      #if ENABLED(DEBUG_TOOLCHANGE_MIGRATION_FEATURE)
+        SERIAL_ECHOLN("Migration source matches active");
+      #endif
       return false;
     }
 
     // Migration begins
-    DEBUG_ECHOLNPGM("Beginning migration");
+    #if ENABLED(DEBUG_TOOLCHANGE_MIGRATION_FEATURE)
+      SERIAL_ECHOLN("Beginning migration");
+    #endif
 
     migration.in_progress = true; // Prevent runout script
     planner.synchronize();
@@ -1575,47 +1263,19 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
 
     // Migrate the retracted state
     #if ENABLED(FWRETRACT)
-      fwretract.retracted.set(migration_extruder, fwretract.retracted[active_extruder]);
+      fwretract.retracted[migration_extruder] = fwretract.retracted[active_extruder];
     #endif
 
     // Migrate the temperature to the new hotend
     #if HAS_MULTI_HOTEND
-      thermalManager.setTargetHotend(thermalManager.degTargetHotend(active_extruder), migration_extruder);
-      TERN_(AUTOTEMP, thermalManager.autotemp_update());
-      thermalManager.set_heating_message(0);
+      thermalManager.setTargetHotend(thermalManager.temp_hotend[active_extruder].target, migration_extruder);
+      TERN_(AUTOTEMP, planner.autotemp_update());
+      TERN_(HAS_DISPLAY, thermalManager.set_heating_message(0));
       thermalManager.wait_for_hotend(active_extruder);
     #endif
 
     // Migrate Linear Advance K factor to the new extruder
-    TERN_(LIN_ADVANCE, planner.set_advance_k(planner.get_advance_k(migration_extruder), active_extruder));
-
-    // Temporary migration toolchange_settings restored on exit. i.e., before next tool_change().
-    #if defined(MIGRATION_FS_EXTRA_PRIME) \
-     || defined(MIGRATION_FS_WIPE_RETRACT) \
-     || defined(MIGRATION_FS_FAN_SPEED) \
-     || defined(MIGRATION_FS_FAN_TIME) \
-     || defined(MIGRATION_ZRAISE) \
-     || defined(TOOLCHANGE_MIGRATION_DO_PARK)
-      REMEMBER(tmp_mig_settings, toolchange_settings);
-      #ifdef MIGRATION_FS_EXTRA_PRIME
-        toolchange_settings.extra_prime = MIGRATION_FS_EXTRA_PRIME;
-      #endif
-      #ifdef MIGRATION_FS_WIPE_RETRACT
-        toolchange_settings.wipe_retract = MIGRATION_FS_WIPE_RETRACT;
-      #endif
-      #ifdef MIGRATION_FS_FAN_SPEED
-        toolchange_settings.fan_speed = MIGRATION_FS_FAN_SPEED;
-      #endif
-      #ifdef MIGRATION_FS_FAN_TIME
-        toolchange_settings.fan_time = MIGRATION_FS_FAN_TIME;
-      #endif
-      #ifdef MIGRATION_ZRAISE
-        toolchange_settings.z_raise = MIGRATION_ZRAISE;
-      #endif
-      #ifdef TOOLCHANGE_MIGRATION_DO_PARK
-        toolchange_settings.enable_park = ENABLED(TOOLCHANGE_MIGRATION_DO_PARK);
-      #endif
-    #endif
+    TERN_(LIN_ADVANCE, planner.extruder_advance_K[active_extruder] = planner.extruder_advance_K[migration_extruder]);
 
     // Perform the tool change
     tool_change(migration_extruder);
@@ -1625,9 +1285,6 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
       if (fwretract.retracted[active_extruder])
         unscaled_e_move(-fwretract.settings.retract_length, fwretract.settings.retract_feedrate_mm_s);
     #endif
-
-    // If resume_position is negative
-    if (resume_current_e < 0) unscaled_e_move(resume_current_e, MMM_TO_MMS(toolchange_settings.retract_speed));
 
     // If no available extruder
     if (EXTRUDERS < 2 || active_extruder >= EXTRUDERS - 2 || active_extruder == migration.last)
@@ -1639,11 +1296,10 @@ void tool_change(const uint8_t new_tool, bool no_move/*=false*/) {
 
     planner.synchronize();
     planner.set_e_position_mm(current_position.e); // New extruder primed and ready
-
-    DEBUG_ECHOLNPGM("Migration Complete");
+    #if ENABLED(DEBUG_TOOLCHANGE_MIGRATION_FEATURE)
+      SERIAL_ECHOLN("Migration Complete");
+    #endif
     return true;
   }
 
 #endif // TOOLCHANGE_MIGRATION_FEATURE
-
-#endif // HAS_TOOLCHANGE

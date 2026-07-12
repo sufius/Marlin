@@ -22,11 +22,12 @@
 #pragma once
 
 /**
- * Azteeg X5 MINI WIFI pin assignments
- * Schematic: http://files.panucatt.com/datasheets/x5mini_wifi_wiring.pdf
+ * Azteeg X5 MINI pin assignments
  */
 
-#include "env_validate.h"
+#ifndef MCU_LPC1769
+  #error "Oops! Make sure you have the LPC1769 environment selected in your IDE."
+#endif
 
 #define BOARD_INFO_NAME "Azteeg X5 MINI WIFI"
 

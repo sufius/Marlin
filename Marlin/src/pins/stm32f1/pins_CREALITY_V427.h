@@ -1,9 +1,9 @@
 /**
  * Marlin 3D Printer Firmware
- * Copyright (c) 2020 MarlinFirmware [https://github.com/MarlinFirmware/Marlin]
+ * Copyright (C) 2016 MarlinFirmware [https://github.com/MarlinFirmware/Marlin]
  *
  * Based on Sprinter and grbl.
- * Copyright (c) 2011 Camiel Gubbels / Erik van der Zalm
+ * Copyright (C) 2011 Camiel Gubbels / Erik van der Zalm
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,11 +19,14 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  *
  */
-#pragma once
 
 /**
- * CREALITY v4.2.7 (STM32F103RE / STM32F103RC) board pin assignments
+ * CREALITY v4.2.7 (STM32F103) board pin assignments
  */
+
+#ifndef __STM32F1__
+  #error "Oops! Select an STM32F1 board in 'Tools > Board.'"
+#endif
 
 #define BOARD_INFO_NAME      "Creality v4.2.7"
 #define DEFAULT_MACHINE_NAME "Creality3D"
@@ -33,10 +36,9 @@
 //
 #define X_STEP_PIN                          PB9
 #define X_DIR_PIN                           PC2
-
 #define Y_STEP_PIN                          PB7
-#define Y_DIR_PIN                           PB8
 
+#define Y_DIR_PIN                           PB8
 #define Z_STEP_PIN                          PB5
 #define Z_DIR_PIN                           PB6
 

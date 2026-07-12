@@ -22,11 +22,10 @@
 
 #include "../inc/MarlinConfig.h"
 
-#if HAS_BEEPER
+#if USE_BEEPER
 
 #include "buzzer.h"
 #include "../module/temperature.h"
-#include "../lcd/marlinui.h"
 
 #if ENABLED(EXTENSIBLE_UI)
   #include "../lcd/extui/ui_api.h"
@@ -45,39 +44,39 @@ Buzzer buzzer;
  * @param frequency Frequency of the tone in hertz
  */
 void Buzzer::tone(const uint16_t duration, const uint16_t frequency/*=0*/) {
-  if (!ui.sound_on) return;
   while (buffer.isFull()) {
     tick();
-    thermalManager.task();
+    thermalManager.manage_heater();
   }
   tone_t tone = { duration, frequency };
   buffer.enqueue(tone);
 }
 
 void Buzzer::tick() {
-  if (state.endtime) {
-    if (ELAPSED(millis(), state.endtime)) reset();
-    return;
+  const millis_t now = millis();
+
+  if (!state.endtime) {
+    if (buffer.isEmpty()) return;
+
+    state.tone = buffer.dequeue();
+    state.endtime = now + state.tone.duration;
+
+    if (state.tone.frequency > 0) {
+      #if ENABLED(EXTENSIBLE_UI)
+        CRITICAL_SECTION_START();
+        ExtUI::onPlayTone(state.tone.frequency, state.tone.duration);
+        CRITICAL_SECTION_END();
+      #endif
+      #if ENABLED(SPEAKER) && (DISABLED(EXTENSIBLE_UI) || ENABLED(EXTUI_LOCAL_BEEPER))
+        CRITICAL_SECTION_START();
+        ::tone(BEEPER_PIN, state.tone.frequency, state.tone.duration);
+        CRITICAL_SECTION_END();
+      #else
+        on();
+      #endif
+    }
   }
-
-  if (buffer.isEmpty()) return;
-
-  state.tone = buffer.dequeue();
-  state.endtime = millis() + state.tone.duration;
-
-  if (state.tone.frequency > 0) {
-    #if ENABLED(EXTENSIBLE_UI) && DISABLED(EXTUI_LOCAL_BEEPER)
-      CRITICAL_SECTION_START();
-      ExtUI::onPlayTone(state.tone.frequency, state.tone.duration);
-      CRITICAL_SECTION_END();
-    #elif ENABLED(SPEAKER)
-      CRITICAL_SECTION_START();
-      ::tone(BEEPER_PIN, state.tone.frequency, state.tone.duration);
-      CRITICAL_SECTION_END();
-    #else
-      on();
-    #endif
-  }
+  else if (ELAPSED(now, state.endtime)) reset();
 }
 
-#endif // HAS_BEEPER
+#endif // USE_BEEPER

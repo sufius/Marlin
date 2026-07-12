@@ -45,6 +45,7 @@
  *           Version 2 Copyright (c) 2009 Michael Margolis.  All right reserved.
  *
  * The only modification was to update/delete macros to match the LPC176x.
+ *
  */
 
 #include <stdint.h>
@@ -59,6 +60,7 @@
 #define MAX_SERVOS             4
 
 #define INVALID_SERVO         255     // flag indicating an invalid servo index
+
 
 // Types
 

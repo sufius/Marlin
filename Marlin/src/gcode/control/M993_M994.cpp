@@ -22,7 +22,7 @@
 
 #include "../../inc/MarlinConfig.h"
 
-#if SPI_FLASH_BACKUP
+#if ALL(HAS_SPI_FLASH, SDSUPPORT, MARLIN_DEV_MODE)
 
 #include "../gcode.h"
 #include "../../sd/cardreader.h"
@@ -37,9 +37,11 @@ void GcodeSuite::M993() {
   char fname[] = "spiflash.bin";
   card.openFileWrite(fname);
   if (!card.isFileOpen()) {
-    SERIAL_ECHOLNPGM("Failed to open ", fname, " to write.");
+    SERIAL_ECHOLNPAIR("Failed to open ", fname, " to write.");
     return;
   }
+
+  W25QXXFlash W25QXX;
 
   uint8_t buf[1024];
   uint32_t addr = 0;
@@ -49,8 +51,7 @@ void GcodeSuite::M993() {
     W25QXX.SPI_FLASH_BufferRead(buf, addr, COUNT(buf));
     addr += COUNT(buf);
     card.write(buf, COUNT(buf));
-    if (!(addr % (COUNT(buf) * 10))) SERIAL_CHAR('.');
-    if (!(addr % (COUNT(buf) * 32))) hal.watchdog_refresh();
+    if (addr % (COUNT(buf) * 10) == 0) SERIAL_CHAR('.');
   }
   SERIAL_ECHOLNPGM(" done");
 
@@ -66,25 +67,26 @@ void GcodeSuite::M994() {
   char fname[] = "spiflash.bin";
   card.openFileRead(fname);
   if (!card.isFileOpen()) {
-    SERIAL_ECHOLNPGM("Failed to open ", fname, " to read.");
+    SERIAL_ECHOLNPAIR("Failed to open ", fname, " to read.");
     return;
   }
+
+  W25QXXFlash W25QXX;
 
   uint8_t buf[1024];
   uint32_t addr = 0;
   W25QXX.init(SPI_QUARTER_SPEED);
   W25QXX.SPI_FLASH_BulkErase();
   SERIAL_ECHOPGM("Load SPI Flash");
-  while (addr < SPI_FLASH_SIZE) {
+  while(addr < SPI_FLASH_SIZE) {
     card.read(buf, COUNT(buf));
     W25QXX.SPI_FLASH_BufferWrite(buf, addr, COUNT(buf));
     addr += COUNT(buf);
-    if (!(addr % (COUNT(buf) * 10))) SERIAL_CHAR('.');
-    if (!(addr % (COUNT(buf) * 32))) hal.watchdog_refresh();
+    if (addr % (COUNT(buf) * 10) == 0) SERIAL_CHAR('.');
   }
   SERIAL_ECHOLNPGM(" done");
 
   card.closefile();
 }
 
-#endif // SPI_FLASH_BACKUP
+#endif // HAS_SPI_FLASH && SDSUPPORT && MARLIN_DEV_MODE

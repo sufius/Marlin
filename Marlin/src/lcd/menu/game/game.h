@@ -22,12 +22,13 @@
 #pragma once
 
 #include "../../../inc/MarlinConfigPre.h"
-#include "../../marlinui.h"
-#include "types.h"
+#include "../../dogm/ultralcd_DOGM.h"
+#include "../../lcdprint.h"
+#include "../../ultralcd.h"
 
 //#define MUTE_GAMES
 
-#if ENABLED(MUTE_GAMES) || !HAS_SOUND
+#if ENABLED(MUTE_GAMES) || !HAS_BUZZER
   #define _BUZZ(D,F) NOOP
 #else
   #define _BUZZ(D,F) BUZZ(D,F)
@@ -52,18 +53,10 @@
 
 // Pool game data to save SRAM
 union MarlinGameData {
-  #if ENABLED(MARLIN_BRICKOUT)
-    brickout_data_t brickout;
-  #endif
-  #if ENABLED(MARLIN_INVADERS)
-    invaders_data_t invaders;
-  #endif
-  #if ENABLED(MARLIN_SNAKE)
-    snake_data_t snake;
-  #endif
-  #if ENABLED(MARLIN_MAZE)
-    maze_data_t maze;
-  #endif
+  TERN_(MARLIN_BRICKOUT, brickout_data_t brickout);
+  TERN_(MARLIN_INVADERS, invaders_data_t invaders);
+  TERN_(MARLIN_SNAKE, snake_data_t snake);
+  TERN_(MARLIN_MAZE, maze_data_t maze);
 };
 
 extern MarlinGameData marlin_game_data;
