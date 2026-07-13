@@ -93,7 +93,9 @@ void Temperature::lcd_preheat(const int16_t e, const int8_t indh, const int8_t i
 
   #endif
 
-  void do_preheat_end_m() { _preheat_end(editable.int8, 0); }
+  #if HAS_TEMP_HOTEND
+    void do_preheat_end_m() { _preheat_end(editable.int8, 0); }
+  #endif
 
   #if HAS_MULTI_HOTEND || HAS_HEATED_BED
 
@@ -105,7 +107,7 @@ void Temperature::lcd_preheat(const int16_t e, const int8_t indh, const int8_t i
       START_MENU();
       BACK_ITEM(MSG_TEMPERATURE);
 
-      #if HOTENDS == 1
+      #if HAS_TEMP_HOTEND && HOTENDS == 1
 
         #if HAS_HEATED_BED
           ACTION_ITEM_S(ui.get_preheat_label(m), MSG_PREHEAT_M, []{ _preheat_both(editable.int8, 0); });
