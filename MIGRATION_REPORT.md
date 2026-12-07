@@ -1,12 +1,12 @@
 # MPCNC → offizielles Marlin 2.1.3
 
-Stand: 2026-12-07. Migration abgeschlossen; abschließender PlatformIO-Build erfolgreich.
+Stand: 2026-12-07. Migration abgeschlossen; auch die korrigierte Hardwarekonfiguration ohne Heizbett/Temperatursensor baut erfolgreich. Nachtrag zur TFT-Kommunikation weiter unten.
 
 ## Basis und Schutz des Ausgangsstands
 
 - Quelle: `/home/sabur/Marlin`, `bugfix-2.1.x`, HEAD `3c709e5362639fe62d9b87c52dbf62c9b317f489`, anfangs sauber.
 - Ziel: `/home/sabur/Marlin-mpcnc-2.1.3`, neuer Branch `mpcnc-2.1.3`, direkt auf offiziellem Tag `2.1.3` = `1f3bcf236341b088251353026ab3757dd101e4d4`. Tag-Hash mit `git ls-remote upstream refs/tags/2.1.3` bestätigt.
-- Keine alten Konfigurationsdateien kopiert: einzelne Definitionen auf den neuen Release-Dateien angepasst. Sämtliche Änderungen bleiben ungestagt/uncommittet; kein Push, kein Flash, keine Tags überschrieben.
+- Keine alten Konfigurationsdateien kopiert: einzelne Definitionen auf den neuen Release-Dateien angepasst. Die ursprüngliche Migration wurde ohne Commit übergeben. Der Nutzer hat sie inzwischen als `87e9f0013f` committed und danach `TEMP_SENSOR_BED` auf 0 gesetzt; dieser Nachtrag erstellt keine weiteren Commits. Kein Push, kein Flash, keine Tags überschrieben.
 - Gemeinsame **Git-Basis** von Quelle und Release: `19d7cd1a16a2b5305dfc4791f248592a03f366d6`, zugleich direkter Parent des großen Imports.
 - Tatsächliche **Inhaltsbasis** des Imports `18101b712e`: offizielles `2.0.6.1` = `ca194ca52ee63fe319305a79e396b8b013b4c935`; 1915/1925 offiziellen Dateiblobs bytegleich. Sein Parent-Diff setzt überwiegend offiziellen Marlin-Code zurück und eignet sich nicht zum Cherry-Picken. Deshalb jeden verbleibenden Inhaltsdelta gegen 2.0.6.1 und seine Entsprechung in 2.1.3 geprüft.
 
@@ -44,7 +44,7 @@ Nicht als individuelle Firmwarefunktion übernommen: 16 `.history`-Editorstände
 | Motorhalten | Timeout 1200 s für X/Y; Z nicht zeitgesteuert abschalten. `HOLD_MULTIPLIER 0.5` erhalten (nominal ca. 450 mA RMS Standstrom). |
 | Bewegungsplanung | Junction Deviation 0.013 und Behandlung kleiner Segmente erhalten, Classic Jerk aus; G2/G3 aktiv, Kreisminimum 24, Max-Segmentlänge 1 mm, Korrekturintervall 25, kein Mindestlängenverlust bei kleinen Kreisen. |
 | EEPROM / SD / LCD | EEPROM einschließlich AutoInit und M503, Flash-Emulation wie bisher; SD aktiv, RepRap FullGraphic für TFT-Marlin-Emulation, Bootscreen-Dauer wieder 4000 ms. |
-| Bestehender Temperaturpfad | `TEMP_SENSOR_BED 1` bewusst erhalten: Bang-Bang-Bettregelung, thermischer Schutz, Min/Max 5/150 °C, Watch 60 s / 2 °C, Schutzzeit/Hysterese 20 s / 2 °C. Altes `TEMP_SENSOR_0 1` wird bei null Extrudern weiterhin intern entfernt; kein Hotend. |
+| Tatsächliche Hardware ohne Temperaturpfad | Nutzer bestätigt: kein Heizbett und kein Temperatursensor angeschlossen. Daher jetzt `TEMP_SENSOR_BED 0`; kein Temperaturmess-/Heizbettpfad wirksam. Altes `TEMP_SENSOR_0 1` wird bei `EXTRUDERS 0` intern entfernt. Der vorherige Report hatte nur den Alt-Konfigurationswert 1 erhalten; das war kein Nachweis vorhandener Hardware. |
 
 Wichtig für Z: Wie zuvor führt SD-Jobende ausdrücklich `SD_FINISHED_RELEASECOMMAND "M84"` aus und gibt **auch Z** frei. `DISABLE_IDLE_Z` aus verhindert nur Inaktivitätsabschaltung, keine expliziten M18/M84-, Notfall- oder Stromabschaltungen. SD-Abbruch bleibt Quickstop plus `EVENT_GCODE_SD_ABORT "G28XY"`, ohne implizite Motorfreigabe. Dieses vorhandene Verhalten wurde nicht stillschweigend geändert.
 
@@ -78,17 +78,30 @@ Wichtig für Z: Wie zuvor führt SD-Jobende ausdrücklich `SD_FINISHED_RELEASECO
 
 ## TFT35 V3.0 / Firmware 3.0.28.x
 
-Alle **20 angefragten Einstellungen sind effektiv aktiv**, anhand der resultierenden Präprozessormakros geprüft. Referenz: [BTT Marlin Dependencies](https://github.com/bigtreetech/BIGTREETECH-TouchScreenFirmware#marlin-dependencies), geprüft am 2026-12-07.
+Nach Korrektur der Hardware sind **19 der 20 angefragten Einstellungen effektiv aktiv**. Einzige sachlich begründete Ausnahme ist `AUTO_REPORT_TEMPERATURES`, das Marlin ohne Sensor automatisch entfernt. Die frühere 20/20-Angabe bezog sich auf den übernommenen, tatsächlich nicht vorhandenen Bett-Sensor und ist damit überholt. Referenz: [BTT Marlin Dependencies](https://github.com/bigtreetech/BIGTREETECH-TouchScreenFirmware#marlin-dependencies), geprüft am 2026-12-07.
 
 | Gruppe | Aktivierte / erhaltene Optionen und Abhängigkeiten |
 | --- | --- |
 | Persistenz / Feinbewegung | `EEPROM_SETTINGS`, `BABYSTEPPING`. Nur reguläres Z-Babystepping, keine Probe-/Hotend-Offsets, kein XY, kein Babystepping ohne Homing; Babystepping selbst umgeht Endstops gemäß Marlin-Funktion. |
-| Berichte | `AUTO_REPORT_TEMPERATURES` (bestehender Bett-Sensor erfüllt Abhängigkeit), `AUTO_REPORT_POSITION`, `EXTENDED_CAPABILITIES_REPORT`, `M115_GEOMETRY_REPORT`, `M114_DETAIL`, `REPORT_FAN_CHANGE`. Neuer übergeordneter `CAPABILITIES_REPORT` ebenfalls aktiv. |
+| Berichte | `AUTO_REPORT_POSITION`, `EXTENDED_CAPABILITIES_REPORT`, `M115_GEOMETRY_REPORT`, `M114_DETAIL`, `REPORT_FAN_CHANGE`. Neuer übergeordneter `CAPABILITIES_REPORT` ebenfalls aktiv. |
 | Medien | `SDSUPPORT`, `LONG_FILENAME_HOST_SUPPORT`, `AUTO_REPORT_SD_STATUS`, `SDCARD_CONNECTION ONBOARD`. Bewusst angefragter Wechsel vom alten impliziten LCD-Slot zum SKR-Slot; ONBOARD-SPI kollidiert nicht mit EXP-/ST7920-Anschluss. |
 | Host-Dialog | `EMERGENCY_PARSER`, `SERIAL_FLOAT_PRECISION 4`, `HOST_ACTION_COMMANDS`, `HOST_PROMPT_SUPPORT`, `HOST_STATUS_NOTIFICATIONS`. Emergency Parser wird auf USB-CDC und UART0 unterstützt; kein Advanced Pause als Abhängigkeit nötig. |
 | Fortschritt / Datenfluss | `SET_PROGRESS_MANUALLY`, `M73_REPORT`, `ADVANCED_OK`. Prozent und Restzeit aktiv; neue Beschränkung `M73_REPORT_SD_ONLY` deaktiviert, damit TFT-gestreamte Jobs ebenfalls Reports bekommen. |
 
-Keine geforderte Option musste entfallen. Keine unnötigen Filamentwechsel-, Extruder- oder Bed-Leveling-Funktionen aktiviert: `ADVANCED_PAUSE_FEATURE`, `FILAMENT_LOAD_UNLOAD_GCODES`, Runout, alle Leveling-/Probeverfahren aus. Auch zuvor deaktivierte `G38_PROBE_TARGET`, `CNC_COORDINATE_SYSTEMS`, `CNC_WORKSPACE_PLANES`, `GCODE_MOTION_MODES` und Spindel-/Lasersteuerung bleiben aus. Keine Änderungen an TFT-Binärdatei, Icons, Theme oder Touch-UI; bestehende TFT-Firmware bleibt unangetastet.
+`AUTO_REPORT_TEMPERATURES` ist für die vorhandene CNC-Hardware nicht anwendbar; der begründete Fallback steht im folgenden Nachtrag. Keine unnötigen Filamentwechsel-, Extruder- oder Bed-Leveling-Funktionen aktiviert: `ADVANCED_PAUSE_FEATURE`, `FILAMENT_LOAD_UNLOAD_GCODES`, Runout, alle Leveling-/Probeverfahren aus. Auch zuvor deaktivierte `G38_PROBE_TARGET`, `CNC_COORDINATE_SYSTEMS`, `CNC_WORKSPACE_PLANES`, `GCODE_MOTION_MODES` und Spindel-/Lasersteuerung bleiben aus. Keine Änderungen an TFT-Binärdatei, Icons, Theme oder Touch-UI; bestehende TFT-Firmware bleibt unangetastet.
+
+## Nachtrag: TFT-Kommunikation ohne Temperatursensor
+
+**Ergebnis: `TEMP_SENSOR_BED 0` ist für diese MPCNC richtig. Die TFT-Verbindung benötigt keinen echten oder simulierten Temperatursensor und kein M155.** Die BTT-Abhängigkeitsliste ist eine Vorgabe für den vollen Funktionsumfang einschließlich Temperaturanzeige; die Firmware selbst implementiert einen Betrieb ohne Temperatur-Autoreport.
+
+- `Marlin/src/inc/Conditionals-5-post.h:2796` entfernt `AUTO_REPORT_TEMPERATURES`, wenn `HAS_TEMP_SENSOR` fehlt. Frischer Präprozessordump bestätigt: keine Hotends, kein Heizbett, kein Temperatursensor, kein Temperaturmenü/Preheat und kein Temperatur-Autoreport. `AUTO_REPORT_POSITION`, SD-Reports, Capabilities und Watchdog bleiben aktiv. Die Definition in Configuration_adv.h darf bestehen bleiben; sie ist in dieser Konfiguration wirkungslos. Kein Konditionalcode wird umgangen.
+- `Marlin/src/gcode/host/M115.cpp:164` meldet folgerichtig `Cap:AUTOREPORT_TEMP:0`; M155 ist dann nicht verfügbar.
+- `Marlin/src/gcode/temp/M105.cpp:45` besitzt ausdrücklich den sensorlosen Verbindungs-Fallback: **`M105` → `ok T:0`**. Das ist eine offizielle Protokollantwort, keine aktivierte Messung/Heizung. Ohne T-Parameter ist sie auch bei `EXTRUDERS 0` erreichbar; `motion.extruder` ist dann konstant 0. `M105 T0` wäre dagegen ungültig und darf nicht als sensorloser Verbindungstest benutzt werden.
+- TFT **28.x** direkt nachgewiesen am offiziellen Version-28-Commit [`ebb1ddb764`](https://github.com/bigtreetech/BIGTREETECH-TouchScreenFirmware/commit/ebb1ddb764282fb70445743c649a10e2021af507) (`platformio.ini:82`, SOFTWARE_VERSION=28.x): [`Mainboard_AckHandler.c:389`](https://github.com/bigtreetech/BIGTREETECH-TouchScreenFirmware/blob/ebb1ddb764282fb70445743c649a10e2021af507/TFT/src/User/API/Mainboard_AckHandler.c#L389) akzeptiert ausdrücklich `T:0` für Marlin mit null Extrudern und setzt verbunden=true. Derselbe Parser speichert bei Zeile 1308 die Capability `AUTOREPORT_TEMP:0` und sendet M155 nur bei positiver Capability. [`Temperature.c:256`](https://github.com/bigtreetech/BIGTREETECH-TouchScreenFirmware/blob/ebb1ddb764282fb70445743c649a10e2021af507/TFT/src/User/API/Temperature.c#L256) verwendet andernfalls regelmäßig **`M105` ohne T0**; `ok T:0` wird normal bestätigt. Beide Dateien sind mit dem geprüften aktuellen Master `3c46b699ca7c265e3ce5c6bf5964f956a6bdb36a` identisch.
+- Bereits gespeicherte TFT-Maschineneinstellungen können noch Heizerkacheln anzeigen; daraus folgt keine Sensorpflicht für die Kommunikation. Die vorhandene Oberfläche wurde wie gewünscht nicht verändert. Der generische Dateiname 3.0.28.x identifiziert kein eindeutiges installiertes Binärabbild; die Untersuchung belegt den offiziellen Quellstand, keinen Hardwarelauf. Das gilt auch für das unverändert weiter funktionierende TFT-Marlin-Emulationsdisplay, das keine UART-Temperaturabfrage für seine Verbindung nutzt.
+- Es wird kein Thermistor, Dummy-Sensor oder Heizbett vorgetäuscht. TFT-Binärdatei, Icons, Theme und UI bleiben unverändert; die Marlin-Änderung ist ausschließlich die bereits vom Nutzer gesetzte `TEMP_SENSOR_BED 0`. Mechanik, Treiber und Z-Halteverhalten bleiben unangetastet.
+
+Die frühere Sensor-Abhängigkeit war nur für **Temperatur-Autoreports** richtig, nicht für die allgemeine TFT-Kommunikation. Ein Hardwaretest der konkreten aufgespielten 3.0.28.x-Unterversion wurde nicht durchgeführt.
 
 ## Build und Prüfung
 
@@ -106,18 +119,19 @@ PlatformIO 6.2.0; LPC-Plattform 0.1.3, Framework Arduino LPC176x 0.2.9 (Release-
 | 2 | Strikter `AXIS_RELATIVE_MODES`-Längencheck: ungenutzten E-Eintrag entfernt, XYZ weiter absolut. |
 | 3 | Strikter `MANUAL_FEEDRATE`-Längencheck: ungenutzten E-Eintrag entfernt, XYZ-Vorschübe unverändert. |
 | 4 | **SUCCESS**, 76.220 s; Flash 149808/475136 Byte (31.5%), RAM 13968/32736 Byte (42.7%). |
-| 5 | **SUCCESS**, 55.563 s nach Kreisbogenkorrektur; Flash **149800/475136 Byte (31.5%)**, RAM **13968/32736 Byte (42.7%)**. |
+| 5 | **SUCCESS**, 55.563 s nach Kreisbogenkorrektur; Flash 149800/475136 Byte (31.5%), RAM 13968/32736 Byte (42.7%); vor Entfernung des Bett-Sensors. |
+| 6 | **SUCCESS**, 71.179 s mit `TEMP_SENSOR_BED 0`; Flash **142416/475136 Byte (30.0%)**, RAM **12224/32736 Byte (37.3%)**. Keine zusätzlichen Softwarekorrekturen erforderlich. |
 
-Alte und neue effektive Makros und Pinzuordnung separat präprozessiert; alle eigenen wirksamen Werte, alle 20 TFT-Anforderungen und fehlende Extruder-/Leveling-Funktionen unabhängig geprüft. Alle 25 Motor-/Endstop-/UART-Pins identisch. Vollständiges Kompilieren/Linken inklusive EEPROM, G2/G3, M145, Babystepping, Hostdialog und SD erfolgreich. `git diff --check` erfolgreich. Kein Hardware-/Laufzeittest durchgeführt.
+Alte und neue effektive Makros und Pinzuordnung separat präprozessiert; alle eigenen wirksamen Werte und fehlende Extruder-/Leveling-Funktionen unabhängig geprüft. Sensorloser Nachtrag: 19/20 TFT-Einstellungen wirksam, Temperatur-Autoreport entfällt begründet; alle übrigen TFT-Einstellungen erhalten. Alle 25 Motor-/Endstop-/UART-Pins identisch. Vollständiges Kompilieren/Linken inklusive EEPROM, G2/G3, Babystepping, Hostdialog und SD erfolgreich. M145/Preheat/Temperaturmenü werden ohne Heizer nicht mehr benötigt und regulär ausgefiltert. `git diff --check` erfolgreich. Kein Hardware-/Laufzeittest durchgeführt.
 
 Bewusst sichtbare Restwarnungen: erwartete automatische Motorzuweisung X2→E0 / Y2→E1; physische TMC-DIAG-Pins bei mechanischen Endstops; bestehendes `REINIT_NOISY_LCD` vermutlich unnötig; offizielles C-Buildflag `-Wno-volatile`. Keine Hardwarezustände durch Warnungsunterdrückung behauptet.
 
 ## Offene Punkte und Abschlussstatus
 
-- Kein bekanntes offenes Software-/Buildproblem. Abschließend Original-HEAD, Branch, Indexbaum, Dateistatus und sämtliche Tags gegen Ausgangssnapshot geprüft: unverändert. Ziel-HEAD bleibt der Release-Commit, keine neuen Commits und keine gestagten Dateien; sechs geänderte Dateien plus dieser ungetrackte Report.
+- Kein bekanntes offenes Software-/Buildproblem. Bei Abschluss der initialen Migration wurden Original-HEAD, Branch, Indexbaum, Dateistatus und sämtliche Tags gegen Ausgangssnapshot unverändert bestätigt. Nachtrag auf Nutzer-Commit `87e9f0013f`: eigene Änderungen nur an diesem Report; die sensorlose Marlin-Konfiguration stammt vom Nutzer. Keine weiteren Commits, kein Staging/Push/Flash.
 - Physische Verdrahtung nicht aus dem Repository prüfbar: mechanische Endstops benötigen isolierte/entfernte TMC-DIAG-Verbindung. Die Meldung bleibt sichtbar, `DIAG_PINS_REMOVED` wird nicht unbelegt gesetzt.
 - Neuer EEPROM-Datensatz ist nicht binär kompatibel. Alle im Repo vorhandenen Kalibrierungswerte sind übertragen; zusätzliche nur im Maschinen-EEPROM gespeicherte M92/M666/M906 usw. sind nicht zugänglich. Vor späterer Inbetriebnahme vorhandene Laufzeitwerte sichern/abgleichen; AutoInit kann beim Versionswechsel neue Defaults speichern. Es wurde kein EEPROM beschrieben.
 - Vorhandene Z-Freigabe durch SD-Ende-M84 sowie offizielle Änderungen von Planner/Bogenalgorithmus sind oben ausdrücklich dokumentiert.
 - Buildlogs und Detailaudits: `/tmp/mpcnc-migration-audit/`; Report enthält die relevanten Ergebnisse auch unabhängig davon. Die Firmware liegt nach erfolgreichem Build unter `.pio/build/LPC1768/firmware.bin` im neuen Worktree.
 
-Finale Binärdatei: `.pio/build/LPC1768/firmware.bin`, 149800 Byte, SHA256 `e0cad482dfe23ebb9c98a4430e764d8b53739ac752321a6811afa3527bbb9dc9`. Finales Buildlog zur lokalen Prüfung zusätzlich unter `.pio/build/LPC1768/migration-build.log`.
+Finale sensorlose Binärdatei: `.pio/build/LPC1768/firmware.bin`, 142416 Byte, SHA256 `9a210ea0c5ae53d7f49958fe5f520b81cdec67ce9992d60cbb23e65768e64932`. Buildlog: `.pio/build/LPC1768/migration-build.log`.
