@@ -1333,6 +1333,7 @@
 // @section motion
 
 #define AXIS_RELATIVE_MODES { false, false, false }
+#define DEFAULT_FEEDRATE_MM_M 1500 // (mm/min) Preserve the MPCNC startup feedrate for G1/G2/G3 without F.
 
 // Add a Duplicate option for well-separated conjoined nozzles
 //#define MULTI_NOZZLE_DUPLICATION
