@@ -134,7 +134,6 @@
 #define LED_PIN                             PB14
 #define PS_ON_PIN                           PE11
 #define KILL_PIN                            PC5
-#define NEOPIXEL_PIN                        PB4
 
 #define SD_SS_PIN                           PA2
 #define SD_DETECT_PIN                       PB0

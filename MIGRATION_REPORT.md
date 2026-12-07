@@ -72,7 +72,7 @@ Wichtig für Z: Wie zuvor führt SD-Jobende ausdrücklich `SD_FINISHED_RELEASECO
 | --- | --- |
 | `src/lcd/dogm/status_screen_DOGM.cpp`: Heizbett-Status ohne Hotend | In 2.1.3 bereits korrekt durch `ANY(DO_DRAW_BED, DO_DRAW_HOTENDS)` vor `STATUS_HEATERS_BOT`; keine doppelte Änderung. |
 | `src/lcd/menu/menu_temperature.cpp`: zwei Hotend-Guards | `do_preheat_end_m()` bereits upstream geschützt; verbleibenden eigenen `HAS_TEMP_HOTEND && HOTENDS == 1`-Guard am neuen Vorheiz-Untermenü übernommen. |
-| `src/pins/stm32f4/pins_RUMBA32_common.h` | Eigenen Import-Delta `NEOPIXEL_PIN PB4` bewahrt. Herkunft vor Import nicht belegt; keine entsprechende offizielle Änderung gefunden. Für SKR1.4 ohne Wirkung, aktiviert keine LEDs. |
+| `src/pins/stm32f4/pins_RUMBA32_common.h` | Zusätzlichen Import-Delta `NEOPIXEL_PIN PB4` auf ausdrücklichen Nutzerwunsch wieder entfernt, da ausschließlich SKR1.4 verwendet wird. Header wieder bytegleich zum offiziellen Release 2.1.3; keine individuelle RUMBA32-Anpassung verbleibt. Für den SKR1.4-Build ohne Wirkung. |
 | `platformio.ini` | `default_envs = LPC1768`. Alte explizite Temperaturmenü-/M145-Sourcefilter werden von `ini/features.ini` über `HAS_MENU_TEMPERATURE` und `HAS_PREHEAT` korrekt ersetzt; keine alten Builddateien kopiert. Funktionslosen RUMBA-Kommentartippfehler ausgelassen. |
 | `.gitignore` | `.history/` ergänzt. |
 
@@ -128,7 +128,7 @@ Bewusst sichtbare Restwarnungen: erwartete automatische Motorzuweisung X2→E0 /
 
 ## Offene Punkte und Abschlussstatus
 
-- Kein bekanntes offenes Software-/Buildproblem. Bei Abschluss der initialen Migration wurden Original-HEAD, Branch, Indexbaum, Dateistatus und sämtliche Tags gegen Ausgangssnapshot unverändert bestätigt. Nachtrag auf Nutzer-Commit `87e9f0013f`: eigene Änderungen nur an diesem Report; die sensorlose Marlin-Konfiguration stammt vom Nutzer. Keine weiteren Commits, kein Staging/Push/Flash.
+- Kein bekanntes offenes Software-/Buildproblem. Bei Abschluss der initialen Migration wurden Original-HEAD, Branch, Indexbaum, Dateistatus und sämtliche Tags gegen Ausgangssnapshot unverändert bestätigt. Die sensorlose Marlin-Konfiguration stammt vom Nutzer; anschließend auf Nutzerwunsch ausschließlich die zusätzliche RUMBA32-Pindefinition entfernt und diesen Report aktualisiert. Headergleichheit mit 2.1.3 und `git diff --check` bestätigt; kein neuer Build erforderlich, da der RUMBA32-Header im SKR1.4-Build nicht eingebunden wird. Keine weiteren Commits, kein Staging/Push/Flash.
 - Physische Verdrahtung nicht aus dem Repository prüfbar: mechanische Endstops benötigen isolierte/entfernte TMC-DIAG-Verbindung. Die Meldung bleibt sichtbar, `DIAG_PINS_REMOVED` wird nicht unbelegt gesetzt.
 - Neuer EEPROM-Datensatz ist nicht binär kompatibel. Alle im Repo vorhandenen Kalibrierungswerte sind übertragen; zusätzliche nur im Maschinen-EEPROM gespeicherte M92/M666/M906 usw. sind nicht zugänglich. Vor späterer Inbetriebnahme vorhandene Laufzeitwerte sichern/abgleichen; AutoInit kann beim Versionswechsel neue Defaults speichern. Es wurde kein EEPROM beschrieben.
 - Vorhandene Z-Freigabe durch SD-Ende-M84 sowie offizielle Änderungen von Planner/Bogenalgorithmus sind oben ausdrücklich dokumentiert.
