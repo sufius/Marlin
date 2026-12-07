@@ -86,7 +86,7 @@
       START_MENU();
       BACK_ITEM(MSG_TEMPERATURE);
 
-      #if HOTENDS == 1
+      #if HAS_TEMP_HOTEND && HOTENDS == 1
 
         #if HAS_HEATED_BED || HAS_HEATED_CHAMBER
           ACTION_ITEM_f(ui.get_preheat_label(m), MSG_PREHEAT_M, []{ _preheat_all(editable.int8, 0); });

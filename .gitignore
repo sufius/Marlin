@@ -31,6 +31,7 @@ out-language/
 *.gen
 *.sublime-workspace
 .cache/
+.history/
 
 # npm
 node_modules/
