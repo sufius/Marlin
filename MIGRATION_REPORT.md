@@ -46,7 +46,15 @@ Nicht als individuelle Firmwarefunktion übernommen: 16 `.history`-Editorstände
 | EEPROM / SD / LCD | EEPROM einschließlich AutoInit und M503, Flash-Emulation wie bisher; SD aktiv, RepRap FullGraphic für TFT-Marlin-Emulation, Bootscreen-Dauer wieder 4000 ms. |
 | Tatsächliche Hardware ohne Temperaturpfad | Nutzer bestätigt: kein Heizbett und kein Temperatursensor angeschlossen. Daher jetzt `TEMP_SENSOR_BED 0`; kein Temperaturmess-/Heizbettpfad wirksam. Altes `TEMP_SENSOR_0 1` wird bei `EXTRUDERS 0` intern entfernt. Der vorherige Report hatte nur den Alt-Konfigurationswert 1 erhalten; das war kein Nachweis vorhandener Hardware. |
 
-Wichtig für Z: Wie zuvor führt SD-Jobende ausdrücklich `SD_FINISHED_RELEASECOMMAND "M84"` aus und gibt **auch Z** frei. `DISABLE_IDLE_Z` aus verhindert nur Inaktivitätsabschaltung, keine expliziten M18/M84-, Notfall- oder Stromabschaltungen. SD-Abbruch bleibt Quickstop plus `EVENT_GCODE_SD_ABORT "G28XY"`, ohne implizite Motorfreigabe. Dieses vorhandene Verhalten wurde nicht stillschweigend geändert.
+Wichtig für Z: Der Nutzer hat inzwischen `SD_FINISHED_RELEASECOMMAND "M84XY"` gesetzt; normales SD-Jobende gibt damit X/Y frei und hält Z weiter bestromt. `DISABLE_IDLE_Z` bleibt aus. Auf ausdrücklichen Nutzerwunsch ist jetzt auch `EVENT_GCODE_SD_ABORT` deaktiviert: Ein SD-Abbruch stoppt die laufende Bewegung und leert die reguläre Befehlswarteschlange, ohne selbst anschließendes X/Y-Homing oder eine Parkbewegung anzufordern. Der Abbruch gibt Z nicht ausdrücklich frei. Explizite M18/M84-, Notfall- oder Stromabschaltungen bleiben unabhängig davon möglich. Diese beiden CNC-Anpassungen weichen bewusst vom ursprünglichen Marlin-Verhalten ab.
+
+## Nachtrag: SD-Abbruch ohne automatische Bewegung
+
+`EVENT_GCODE_SD_ABORT "G28XY"` ist in Configuration_adv.h auskommentiert. Begründung: Der Fräser kann beim Abbruch noch im Werkstück stehen; automatisches horizontales Homing wäre deshalb unerwünscht. Keine automatische Z-Hub-/Parkfahrt als Ersatz eingeführt.
+
+Quellcodeprüfung: `Marlin/src/MarlinCore.cpp:409` bricht das Lesen der SD-Datei ab, leert `queue`, ruft `motion.quickstop_stepper()` auf und beendet den Jobtimer. Die anschließende Hook-Injektion ist mit `#ifdef EVENT_GCODE_SD_ABORT` geschützt und entfällt nun vollständig. Vorhandene Abschaltung von Heizern/Lüftern bzw. einer konfigurierten Cuttersteuerung bleibt unverändert. Kein Eingriff in Sicherheits-/Stopproutinen erforderlich. Die aktuelle Maschine besitzt keine konfigurierte Firmware-Spindelsteuerung; ein extern bedienter Fräsmotor wird dadurch nicht gesteuert.
+
+Der SD-Abbruch über M524 nutzt diesen Pfad bei laufendem Marlin-SD-Job. Weitere aktive Park-/Homing-Abbruchoptionen wurden unabhängig ausgeschlossen. Generische bereits injizierte Befehle, TFT-eigene Abbruchskripte oder später gesendete externe Befehle sind von der Hook-Deaktivierung unabhängig. Der abschließende LPC1768-Build ist erfolgreich (Lauf 7); praktische Hardwareprüfung nicht durchgeführt.
 
 ## Umbenennungen und funktionale Alternativen
 
@@ -121,6 +129,7 @@ PlatformIO 6.2.0; LPC-Plattform 0.1.3, Framework Arduino LPC176x 0.2.9 (Release-
 | 4 | **SUCCESS**, 76.220 s; Flash 149808/475136 Byte (31.5%), RAM 13968/32736 Byte (42.7%). |
 | 5 | **SUCCESS**, 55.563 s nach Kreisbogenkorrektur; Flash 149800/475136 Byte (31.5%), RAM 13968/32736 Byte (42.7%); vor Entfernung des Bett-Sensors. |
 | 6 | **SUCCESS**, 71.179 s mit `TEMP_SENSOR_BED 0`; Flash **142416/475136 Byte (30.0%)**, RAM **12224/32736 Byte (37.3%)**. Keine zusätzlichen Softwarekorrekturen erforderlich. |
+| 7 | **SUCCESS**, 74.15 s ohne SD-Abbruch-Homing; Flash **142160/475136 Byte**, RAM **12224/32736 Byte**. |
 
 Alte und neue effektive Makros und Pinzuordnung separat präprozessiert; alle eigenen wirksamen Werte und fehlende Extruder-/Leveling-Funktionen unabhängig geprüft. Sensorloser Nachtrag: 19/20 TFT-Einstellungen wirksam, Temperatur-Autoreport entfällt begründet; alle übrigen TFT-Einstellungen erhalten. Alle 25 Motor-/Endstop-/UART-Pins identisch. Vollständiges Kompilieren/Linken inklusive EEPROM, G2/G3, Babystepping, Hostdialog und SD erfolgreich. M145/Preheat/Temperaturmenü werden ohne Heizer nicht mehr benötigt und regulär ausgefiltert. `git diff --check` erfolgreich. Kein Hardware-/Laufzeittest durchgeführt.
 
@@ -128,10 +137,10 @@ Bewusst sichtbare Restwarnungen: erwartete automatische Motorzuweisung X2→E0 /
 
 ## Offene Punkte und Abschlussstatus
 
-- Kein bekanntes offenes Software-/Buildproblem. Bei Abschluss der initialen Migration wurden Original-HEAD, Branch, Indexbaum, Dateistatus und sämtliche Tags gegen Ausgangssnapshot unverändert bestätigt. Die sensorlose Marlin-Konfiguration stammt vom Nutzer; anschließend auf Nutzerwunsch ausschließlich die zusätzliche RUMBA32-Pindefinition entfernt und diesen Report aktualisiert. Headergleichheit mit 2.1.3 und `git diff --check` bestätigt; kein neuer Build erforderlich, da der RUMBA32-Header im SKR1.4-Build nicht eingebunden wird. Keine weiteren Commits, kein Staging/Push/Flash.
+- Kein bekanntes offenes Software-/Buildproblem. Bei Abschluss der initialen Migration wurden Original-HEAD, Branch, Indexbaum, Dateistatus und sämtliche Tags gegen Ausgangssnapshot unverändert bestätigt. Die sensorlose Marlin-Konfiguration und SD-Endfreigabe M84XY stammen vom Nutzer. Auf Nutzerwunsch zusätzliche RUMBA32-Pindefinition entfernt (Headergleichheit mit 2.1.3 bestätigt) und danach automatisches SD-Abbruch-Homing deaktiviert; Report entsprechend aktualisiert. Build der neuen Abbruchkonfiguration und `git diff --check` erfolgreich; alle Änderungen bleiben uncommittet. Keine weiteren Commits, kein Staging/Push/Flash.
 - Physische Verdrahtung nicht aus dem Repository prüfbar: mechanische Endstops benötigen isolierte/entfernte TMC-DIAG-Verbindung. Die Meldung bleibt sichtbar, `DIAG_PINS_REMOVED` wird nicht unbelegt gesetzt.
 - Neuer EEPROM-Datensatz ist nicht binär kompatibel. Alle im Repo vorhandenen Kalibrierungswerte sind übertragen; zusätzliche nur im Maschinen-EEPROM gespeicherte M92/M666/M906 usw. sind nicht zugänglich. Vor späterer Inbetriebnahme vorhandene Laufzeitwerte sichern/abgleichen; AutoInit kann beim Versionswechsel neue Defaults speichern. Es wurde kein EEPROM beschrieben.
-- Vorhandene Z-Freigabe durch SD-Ende-M84 sowie offizielle Änderungen von Planner/Bogenalgorithmus sind oben ausdrücklich dokumentiert.
+- Z bleibt durch das vom Nutzer gesetzte SD-Ende-M84XY bestromt; SD-Abbruch löst keine automatische Fahrt mehr aus. Offizielle Änderungen von Planner/Bogenalgorithmus sind oben ausdrücklich dokumentiert.
 - Buildlogs und Detailaudits: `/tmp/mpcnc-migration-audit/`; Report enthält die relevanten Ergebnisse auch unabhängig davon. Die Firmware liegt nach erfolgreichem Build unter `.pio/build/LPC1768/firmware.bin` im neuen Worktree.
 
-Finale sensorlose Binärdatei: `.pio/build/LPC1768/firmware.bin`, 142416 Byte, SHA256 `9a210ea0c5ae53d7f49958fe5f520b81cdec67ce9992d60cbb23e65768e64932`. Buildlog: `.pio/build/LPC1768/migration-build.log`.
+Finale sensorlose Binärdatei ohne SD-Abbruch-Homing: `.pio/build/LPC1768/firmware.bin`, 142160 Byte, SHA256 `7e7e6119604e3d99a74171e808fc931d295f69c05a344c19f91a2c972c20b091`. Buildlog: `.pio/build/LPC1768/migration-build.log`.
